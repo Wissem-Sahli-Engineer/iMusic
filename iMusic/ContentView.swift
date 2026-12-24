@@ -10,8 +10,10 @@ struct ContentView: View {
     @State private var searchedFor = ""
 
     @State private var query = ""
-    @State private var zadeResults: [ZadeSong] = []
-    @State private var jamendoResults: [JamendoTrack] = []
+    @State private var zadeResults: [Track] = []
+    @State private var youtubeResults: [Track] = []
+    @State private var jamendoResults: [Track] = []
+    @State private var isSearching = false
     @State private var status = ""
     @StateObject private var player = PlayerManager.shared
 
@@ -38,6 +40,7 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .bottom, spacing: 0) { NowPlayingBar() }
+            .overlay(alignment: .bottomTrailing) { youtubePanel }
         }
         .navigationTitle("iMusic")
         .tint(.musicAccent)
@@ -86,15 +89,14 @@ struct ContentView: View {
                 if searchedFor.isEmpty {
                     Text("Browse Genres").font(.system(size: 19, weight: .bold))
                     GenreTiles { page = .genre($0) }
+                } else if isSearching {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 160)
+                } else if zadeResults.isEmpty && youtubeResults.isEmpty && jamendoResults.isEmpty {
+                    Text("No songs found.").foregroundStyle(.secondary)
                 } else {
-                    Text("Jamendo").font(.system(size: 19, weight: .bold))
-                    if jamendoResults.isEmpty {
-                        Text(status == "Searching..." ? "Searching…" : "No songs found.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        SongList(tracks: jamendoResults)
-                    }
-                    zadeSection
+                    resultSection("Songs", zadeResults)
+                    resultSection("From YouTube", youtubeResults)
+                    resultSection("From Jamendo", jamendoResults)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -102,48 +104,52 @@ struct ContentView: View {
         }
     }
 
-    // Same section and controls as before.
-    @ViewBuilder private var zadeSection: some View {
-        if !zadeResults.isEmpty {
-            Text("Zade (streaming)").font(.system(size: 19, weight: .bold))
-            ForEach(zadeResults) { song in
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(song.title).font(.headline)
-                        Text(song.artist).font(.subheadline)
-                    }
-                    Spacer()
-                    Button("Play") {
-                        player.play(urlString: song.stream_url, title: song.title)
-                    }
-                    Button("Download") {
-                        Task { await download(song: song) }
-                    }
-                }
-            }
+    @ViewBuilder
+    private func resultSection(_ title: String, _ tracks: [Track]) -> some View {
+        if !tracks.isEmpty {
+            Text(title).font(.system(size: 19, weight: .bold))
+            SongList(tracks: tracks)
         }
     }
 
+    /// YouTube's terms require its player to stay visible, so YouTube songs
+    /// play in this small video panel above the now-playing bar.
+    @ViewBuilder private var youtubePanel: some View {
+        if player.currentTrack?.source == .youtube {
+            YouTubePlayerView(player: player.youtube)
+                .frame(width: 320, height: 180)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: .black.opacity(0.3), radius: 12, y: 4)
+                .padding(.trailing, 20)
+                .padding(.bottom, 92)
+        }
+    }
+
+    /// Zade is searched first. Only if it finds nothing are YouTube and Jamendo tried.
     func runSearch() async {
-        status = "Searching..."
-        searchedFor = query
-        // Collect errors so they aren't overwritten by the final summary.
-        var errors: [String] = []
-        do { zadeResults = try await ZadeService.search(query: query) }
-        catch { errors.append("Zade failed: \(error.localizedDescription)") }
-        do { jamendoResults = try await JamendoService.search(query: query) }
-        catch { errors.append("Jamendo failed: \(error.localizedDescription)") }
-        status = "Done. Zade: \(zadeResults.count), Jamendo: \(jamendoResults.count)"
-        if !errors.isEmpty { status += " — " + errors.joined(separator: " | ") }
-    }
+        let text = query.trimmingCharacters(in: .whitespaces)
+        searchedFor = text
+        isSearching = true
+        defer { isSearching = false }
+        status = ""
+        zadeResults = []
+        youtubeResults = []
+        jamendoResults = []
 
-    func download(song: ZadeSong) async {
-        status = "Downloading \(song.title)..."
-        do {
-            _ = try DownloadManager.download(url: song.stream_url, title: song.title)
-            status = "Saved to ~/Music/MusicApp"
-        } catch {
-            status = "Download failed: \(error.localizedDescription)"
+        // Collect errors so they can be shown under the title.
+        var errors: [String] = []
+        do { zadeResults = try await ZadeService.search(query: text) }
+        catch { errors.append("Zade failed: \(error.localizedDescription)") }
+
+        if zadeResults.isEmpty {
+            async let youtube = YouTubeService.search(query: text)
+            async let jamendo = JamendoService.search(query: text)
+            do { youtubeResults = try await youtube }
+            catch { errors.append("YouTube failed: \(error.localizedDescription)") }
+            do { jamendoResults = try await jamendo }
+            catch { errors.append("Jamendo failed: \(error.localizedDescription)") }
         }
+
+        status = errors.joined(separator: " | ")
     }
 }

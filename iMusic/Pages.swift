@@ -61,7 +61,7 @@ struct GenrePage: View {
     let genre: Genre
     @ObservedObject var catalog: CatalogStore
 
-    private var tracks: [JamendoTrack] {
+    private var tracks: [Track] {
         if case .loaded(let tracks) = catalog.shelves[genre.id] { return tracks }
         return []
     }
@@ -81,7 +81,7 @@ struct GenrePage: View {
                         .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(genre.name).font(.system(size: 32, weight: .bold))
-                        Text("\(tracks.count) songs from Jamendo").foregroundStyle(.secondary)
+                        Text("\(tracks.count) songs from \(tracks.first?.source.label ?? "Zade")").foregroundStyle(.secondary)
                         HStack(spacing: 10) {
                             Button { play(tracks) } label: {
                                 Label("Play", systemImage: "play.fill").frame(width: 84)
@@ -115,7 +115,7 @@ struct GenrePage: View {
         .task(id: genre) { catalog.load(genre) }
     }
 
-    private func play(_ list: [JamendoTrack]) {
+    private func play(_ list: [Track]) {
         if let first = list.first { PlayerManager.shared.play(first, in: list) }
     }
 }

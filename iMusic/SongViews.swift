@@ -44,8 +44,8 @@ struct PlayingIndicator: View {
 
 /// Square cover with title and artist, used on Home.
 struct TrackCard: View {
-    let track: JamendoTrack
-    let tracks: [JamendoTrack]
+    let track: Track
+    let tracks: [Track]
     @ObservedObject private var player = PlayerManager.shared
     @State private var hovering = false
 
@@ -89,7 +89,7 @@ struct TrackCard: View {
 
 /// Song list with striped rows.
 struct SongList: View {
-    let tracks: [JamendoTrack]
+    let tracks: [Track]
 
     var body: some View {
         LazyVStack(spacing: 0) {
@@ -101,8 +101,8 @@ struct SongList: View {
 }
 
 struct SongRow: View {
-    let track: JamendoTrack
-    let tracks: [JamendoTrack]
+    let track: Track
+    let tracks: [Track]
     let striped: Bool
     @ObservedObject private var player = PlayerManager.shared
     @State private var hovering = false
@@ -161,6 +161,14 @@ struct SongRow: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2, perform: activate)
         .onHover { hovering = $0 }
+        .contextMenu {
+            // Kept from the old Zade list's Download button.
+            if track.source == .zade {
+                Button("Download") {
+                    _ = try? DownloadManager.download(url: track.audio, title: track.displayName)
+                }
+            }
+        }
     }
 }
 

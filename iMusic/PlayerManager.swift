@@ -13,6 +13,8 @@ final class PlayerManager: ObservableObject {
     static let shared = PlayerManager()
 
     private let player = AVPlayer()
+    /// Used instead of AVPlayer for YouTube songs.
+    let youtube = YouTubePlayer()
     private var cancellables: Set<AnyCancellable> = []
     private var timeObserver: Any?
 
@@ -20,17 +22,25 @@ final class PlayerManager: ObservableObject {
 
     @Published var nowPlaying: String = ""
     @Published private(set) var isPlaying = false
-    /// The Jamendo track being played, used for artwork and artist name.
-    @Published private(set) var currentTrack: JamendoTrack?
-    @Published private(set) var queue: [JamendoTrack] = []
+    /// The track being played, used for artwork and artist name.
+    @Published private(set) var currentTrack: Track?
+    @Published private(set) var queue: [Track] = []
     @Published var volume: Double = 1 {
-        didSet { player.volume = Float(volume) }
+        didSet {
+            player.volume = Float(volume)
+            youtube.setVolume(volume)
+        }
     }
+
+    private var isYouTube: Bool { currentTrack?.source == .youtube }
 
     private init() {
         player.publisher(for: \.timeControlStatus)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] status in self?.isPlaying = status != .paused }
+            .sink { [weak self] status in
+                guard let self, !self.isYouTube else { return }
+                self.isPlaying = status != .paused
+            }
             .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)
@@ -46,42 +56,50 @@ final class PlayerManager: ObservableObject {
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main
         ) { [weak self] time in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.isYouTube else { return }
                 self.progress.currentTime = time.seconds.isFinite ? time.seconds : 0
                 if let length = self.player.currentItem?.duration.seconds, length.isFinite {
                     self.progress.duration = length
                 }
             }
         }
+
+        youtube.onUpdate = { [weak self] time, duration, playing in
+            guard let self, self.isYouTube else { return }
+            self.progress.currentTime = time
+            if duration > 0 { self.progress.duration = duration }
+            self.isPlaying = playing
+        }
+        youtube.onEnded = { [weak self] in
+            guard let self, self.isYouTube, self.hasNext else { return }
+            self.next()
+        }
     }
 
     // MARK: Playing
 
-    func play(urlString: String, title: String) {
-        guard let url = URL(string: urlString) else { return }
-        currentTrack = nil
-        queue = []
-        start(url: url, title: title, duration: 0)
-    }
-
     /// Plays a track and remembers the list it came from for previous / next.
-    func play(_ track: JamendoTrack, in tracks: [JamendoTrack]) {
-        guard let url = URL(string: track.audio) else { return }
+    func play(_ track: Track, in tracks: [Track]) {
         currentTrack = track
         queue = tracks
-        start(url: url, title: track.displayName, duration: Double(track.duration ?? 0))
-    }
-
-    private func start(url: URL, title: String, duration: Double) {
         progress.currentTime = 0
-        progress.duration = duration
-        player.replaceCurrentItem(with: AVPlayerItem(url: url))
-        player.play()
-        nowPlaying = title
+        progress.duration = Double(track.duration ?? 0)
+        nowPlaying = track.displayName
+
+        if track.source == .youtube {
+            player.replaceCurrentItem(with: nil)
+            youtube.load(videoID: track.audio)
+            youtube.setVolume(volume)
+        } else {
+            youtube.stop()
+            guard let url = URL(string: track.audio) else { return }
+            player.replaceCurrentItem(with: AVPlayerItem(url: url))
+            player.play()
+        }
     }
 
-    func pause() { player.pause() }
-    func resume() { player.play() }
+    func pause() { isYouTube ? youtube.pause() : player.pause() }
+    func resume() { isYouTube ? youtube.play() : player.play() }
 
     func togglePlayPause() {
         guard !nowPlaying.isEmpty else { return }
@@ -96,7 +114,11 @@ final class PlayerManager: ObservableObject {
 
     func seek(to seconds: Double) {
         progress.currentTime = seconds
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        if isYouTube {
+            youtube.seek(to: seconds)
+        } else {
+            player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        }
     }
 
     // MARK: Previous / next

@@ -1,7 +1,7 @@
 import SwiftUI
 import Combine
 
-/// A genre page. The songs come from the existing Jamendo search.
+/// A genre page. The songs come from Zade, with Jamendo as backup.
 struct Genre: Identifiable, Hashable {
     let name: String
     let icon: String
@@ -29,10 +29,11 @@ struct Genre: Identifiable, Hashable {
 }
 
 /// Loads each genre once and keeps it while the app is open.
+/// Songs come from Zade; Jamendo is used only if Zade fails or finds nothing.
 final class CatalogStore: ObservableObject {
     enum Shelf {
         case loading
-        case loaded([JamendoTrack])
+        case loaded([Track])
         case failed(String)
     }
 
@@ -42,6 +43,10 @@ final class CatalogStore: ObservableObject {
         if shelves[genre.id] != nil, !retry { return }
         shelves[genre.id] = .loading
         Task {
+            if let tracks = try? await ZadeService.search(query: genre.name), !tracks.isEmpty {
+                shelves[genre.id] = .loaded(tracks)
+                return
+            }
             do {
                 shelves[genre.id] = .loaded(try await JamendoService.search(query: genre.name))
             } catch {
