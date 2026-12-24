@@ -4,22 +4,39 @@ import SwiftUI
 struct NowPlayingBar: View {
     @ObservedObject private var player = PlayerManager.shared
 
+    @ObservedObject private var lyrics = LyricsScreen.shared
+
     private var isIdle: Bool { player.nowPlaying.isEmpty }
+
+    private func toggleLyrics() {
+        if !isIdle { lyrics.isOpen.toggle() }
+    }
 
     var body: some View {
         HStack(spacing: 18) {
             TransportControls(player: player)
 
             HStack(spacing: 12) {
-                Artwork(urlString: player.currentTrack?.image, cornerRadius: 6)
-                    .frame(width: 42, height: 42)
+                Button(action: toggleLyrics) {
+                    Artwork(urlString: player.currentTrack?.image, cornerRadius: 6)
+                        .frame(width: 42, height: 42)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true) // the title does the same
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(isIdle ? "Not Playing" : player.nowPlaying)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(isIdle ? .secondary : .primary)
-                    if let artist = player.currentTrack?.displayArtist {
-                        Text(artist).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Button(action: toggleLyrics) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(isIdle ? "Not Playing" : player.nowPlaying)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(isIdle ? .secondary : .primary)
+                            if let artist = player.currentTrack?.displayArtist {
+                                Text(artist).font(.system(size: 11)).foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     if !isIdle { ProgressScrubber(progress: player.progress) }
                 }
                 .lineLimit(1)
@@ -28,6 +45,15 @@ struct NowPlayingBar: View {
 
             HStack(spacing: 4) {
                 if let track = player.currentTrack { LikeButton(track: track) }
+                Button(action: toggleLyrics) {
+                    Image(systemName: lyrics.isOpen ? "quote.bubble.fill" : "quote.bubble").font(.system(size: 13))
+                        .foregroundStyle(lyrics.isOpen ? Color.musicAccent : .secondary)
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isIdle)
+                .help(lyrics.isOpen ? "Hide Lyrics" : "Show Lyrics")
+                .accessibilityLabel(lyrics.isOpen ? "Hide Lyrics" : "Show Lyrics")
                 Button { MiniPlayerController.shared.toggle() } label: {
                     Image(systemName: "pip").font(.system(size: 13)).foregroundStyle(.secondary)
                         .frame(width: 24, height: 24).contentShape(Rectangle())

@@ -17,6 +17,7 @@ struct ContentView: View {
     @State private var isSearching = false
     @State private var status = ""
     @StateObject private var player = PlayerManager.shared
+    @ObservedObject private var lyrics = LyricsScreen.shared
 
     var body: some View {
         NavigationSplitView {
@@ -46,6 +47,12 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityHidden(lyrics.isOpen) // the page behind the lyrics
+            .overlay {
+                if lyrics.isOpen { LyricsPage().transition(.move(edge: .bottom).combined(with: .opacity)) }
+            }
+            .animation(.easeInOut(duration: 0.3), value: lyrics.isOpen)
+            .onChange(of: page) { lyrics.isOpen = false }
             .safeAreaInset(edge: .bottom, spacing: 0) { NowPlayingBar() }
             .overlay(alignment: .bottomTrailing) { youtubePanel }
         }
@@ -83,6 +90,7 @@ struct ContentView: View {
     private func submitSearch() {
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         page = .search
+        lyrics.isOpen = false
         Task { await runSearch() }
     }
 

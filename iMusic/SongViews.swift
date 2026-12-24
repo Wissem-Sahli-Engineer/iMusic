@@ -52,14 +52,12 @@ struct TrackCard: View {
     private var isCurrent: Bool { player.currentTrack?.id == track.id }
 
     var body: some View {
-        Button {
-            if isCurrent { player.togglePlayPause() } else { player.play(track, in: tracks) }
-        } label: {
+        Button { LyricsScreen.shared.open(track, in: tracks) } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Artwork(urlString: track.image, cornerRadius: 10)
                     .overlay(alignment: .bottomLeading) {
                         if hovering || isCurrent {
-                            Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill")
+                            Image(systemName: isCurrent ? "quote.bubble.fill" : "play.fill")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(width: 34, height: 34)
@@ -173,7 +171,8 @@ struct SongRow: View {
                 .fill(.primary.opacity(hovering ? 0.09 : striped ? 0.04 : 0))
         }
         .contentShape(Rectangle())
-        .onTapGesture(count: 2, perform: activate)
+        .onTapGesture { LyricsScreen.shared.open(track, in: tracks) }
+        .accessibilityAction(named: "Show Lyrics") { LyricsScreen.shared.open(track, in: tracks) }
         .onHover { hovering = $0 }
         .contextMenu {
             if DownloadManager.canDownload(track) {
