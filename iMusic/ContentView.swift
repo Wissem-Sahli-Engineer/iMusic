@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     private enum Page: Hashable {
-        case search, home, liked, downloads, playlist(Playlist.ID), genre(Genre)
+        case search, home, liked, myMusic, downloads, playlist(Playlist.ID), genre(Genre)
     }
 
     @Environment(\.openWindow) private var openWindow
@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var searchedFor = ""
 
     @State private var query = ""
+    @State private var myResults: [Track] = []
     @State private var zadeResults: [Track] = []
     @State private var youtubeResults: [Track] = []
     @State private var jamendoResults: [Track] = []
@@ -29,6 +30,7 @@ struct ContentView: View {
                 Label("Home", systemImage: "house").tag(Page.home)
                 Section("Library") {
                     Label("Liked Songs", systemImage: "heart").tag(Page.liked)
+                    Label("My Music", systemImage: "music.note").tag(Page.myMusic)
                     Label("Downloads", systemImage: "arrow.down.circle").tag(Page.downloads)
                 }
                 Section("Playlists") {
@@ -57,6 +59,7 @@ struct ContentView: View {
                 case .search: searchPage
                 case .home: HomePage(catalog: catalog) { page = .genre($0) }
                 case .liked: LikedSongsPage()
+                case .myMusic: MyMusicPage()
                 case .downloads: DownloadsPage()
                 case .playlist(let id): PlaylistPage(id: id).id(id)
                 case .genre(let genre): GenrePage(genre: genre, catalog: catalog).id(genre)
@@ -153,13 +156,15 @@ struct ContentView: View {
                     }
                 }
 
+                resultSection("My Music", myResults)
+
                 if searchedFor.isEmpty {
                     Text("Browse Genres").font(.system(size: 19, weight: .bold))
                     GenreTiles { page = .genre($0) }
                 } else if isSearching {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 160)
                 } else if zadeResults.isEmpty && deezerResults.isEmpty && youtubeResults.isEmpty && jamendoResults.isEmpty {
-                    Text("No songs found.").foregroundStyle(.secondary)
+                    if myResults.isEmpty { Text("No songs found.").foregroundStyle(.secondary) }
                 } else {
                     resultSection("Songs", zadeResults)
                     resultSection("From Deezer", deezerResults)
@@ -200,6 +205,7 @@ struct ContentView: View {
         isSearching = true
         defer { isSearching = false }
         status = ""
+        myResults = MyMusic.shared.search(text)
         zadeResults = []
         youtubeResults = []
         jamendoResults = []

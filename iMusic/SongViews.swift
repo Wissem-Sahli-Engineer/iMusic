@@ -27,6 +27,7 @@ struct Artwork: View {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(.primary.opacity(0.08))
             }
+            .contentShape(Rectangle()) // covers that aren't square don't take clicks outside
             .accessibilityHidden(true)
     }
 }
@@ -162,7 +163,7 @@ struct SongRow: View {
 
             LikeButton(track: track)
 
-            if DownloadManager.canDownload(track) {
+            if track.source != .file, DownloadManager.canDownload(track) {
                 DownloadButton(track: track)
             } else {
                 Color.clear.frame(width: 22) // keeps columns lined up
@@ -192,7 +193,9 @@ struct SongRow: View {
                 Button("Remove from Playlist") { PlaylistStore.shared.remove(track, from: playlistID) }
             }
             Divider()
-            if DownloadManager.canDownload(track) {
+            if track.source == .file {
+                Button("Remove from My Music", role: .destructive) { MyMusic.shared.remove(track) }
+            } else if DownloadManager.canDownload(track) {
                 if case .finished = downloads.state(of: track) {
                     Button("Show in Finder") { downloads.reveal(track) }
                     Button("Remove Download", role: .destructive) { downloads.remove(track) }

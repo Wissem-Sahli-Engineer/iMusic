@@ -48,7 +48,7 @@ struct CollectionCover: View {
 
 /// The colours and shape of one cover.
 struct CoverArt {
-    enum Motif { case bubbles, shards, bars, arcs, record, keys, waves, strings, heart, arrow }
+    enum Motif { case bubbles, shards, bars, arcs, record, keys, waves, strings, heart, arrow, note }
 
     let motif: Motif
     let light: Color
@@ -71,6 +71,7 @@ struct CoverArt {
         "Chill": CoverArt(motif: .waves, light: rgb(0xA6F0C0), main: rgb(0x1FB8A0), deep: rgb(0x0B4F6C)),
         "Acoustic": CoverArt(motif: .strings, light: rgb(0xFFD98A), main: rgb(0xD08A2E), deep: rgb(0x5A2C12)),
         "Liked Songs": CoverArt(motif: .heart, light: rgb(0xFF8FA3), main: rgb(0xFA2D55), deep: rgb(0x8E1066)),
+        "My Music": CoverArt(motif: .note, light: rgb(0xFFC371), main: rgb(0xFF5F6D), deep: rgb(0x5B247A)),
         "Downloads": CoverArt(motif: .arrow, light: rgb(0x7FE3FF), main: rgb(0x1E96F0), deep: rgb(0x123C9C)),
     ]
 
@@ -160,8 +161,8 @@ struct CoverArt {
                 string.addLine(to: p(x, 1.1))
                 context.stroke(string, with: isTile ? .color(.white.opacity(0.85)) : lit(0, 0.9, from: 0.27, to: 0.42), lineWidth: max(1, s * 0.008))
             }
-        case .heart:
-            var symbol = context.resolve(Image(systemName: "heart.fill"))
+        case .heart, .note:
+            var symbol = context.resolve(Image(systemName: motif == .heart ? "heart.fill" : "music.note"))
             symbol.shading = lit(1, 0.55, tint: light, from: 0.35, to: 0.95)
             let height = 0.5 * s
             let width = height * symbol.size.width / max(symbol.size.height, 1)

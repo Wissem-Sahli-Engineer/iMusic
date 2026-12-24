@@ -3,6 +3,8 @@ import Foundation
 /// Where a song comes from. Zade is the main source; Jamendo and YouTube are backups.
 nonisolated enum TrackSource: String, Hashable, Codable {
     case zade, deezer, jamendo, youtube
+    /// A file from the person's Mac; see MyMusic.
+    case file
 
     var label: String {
         switch self {
@@ -10,6 +12,7 @@ nonisolated enum TrackSource: String, Hashable, Codable {
         case .deezer: "Deezer"
         case .jamendo: "Jamendo"
         case .youtube: "YouTube"
+        case .file: "My Music"
         }
     }
 }
@@ -21,7 +24,7 @@ nonisolated struct Track: Identifiable, Hashable, Codable, Sendable {
     let artist: String
     let album: String
     let image: String?
-    /// Stream URL for Zade and Jamendo; the video ID for YouTube.
+    /// Stream URL for Zade and Jamendo; the video ID for YouTube; a file name for My Music.
     let audio: String
     let duration: Int?
     let source: TrackSource
