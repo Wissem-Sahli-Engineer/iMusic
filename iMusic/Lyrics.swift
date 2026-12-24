@@ -32,6 +32,11 @@ final class LyricsStore: ObservableObject {
         case nil, .failed: break
         default: return
         }
+        // Downloaded songs keep their lyrics in a file, so they show offline too.
+        if let saved = DownloadManager.shared.savedLyrics(for: track) {
+            states[track.id] = Self.state(fromSaved: saved)
+            return
+        }
         states[track.id] = .loading
         var parts = URLComponents(string: "https://lrclib.net/api/search")!
         parts.queryItems = [URLQueryItem(name: "track_name", value: Self.searchTitle(track)),
@@ -46,6 +51,50 @@ final class LyricsStore: ObservableObject {
             return
         }
         states[track.id] = Self.best(matches, for: track)
+
+        // Songs downloaded before lyrics were saved get them now.
+        if DownloadManager.shared.localFile(for: track) != nil, let text = savableText(of: track) {
+            DownloadManager.shared.saveLyrics(text, for: track)
+        }
+    }
+
+    // MARK: Saving with downloads
+
+    /// Fetches the lyrics if needed and returns them ready to save:
+    /// timed lyrics as LRC ("[01:23.45] words"), otherwise plain text.
+    func lyricsForDownload(_ track: Track) async -> String? {
+        await load(track)
+        // Another view may have started loading this song first; wait for it.
+        for _ in 0..<100 {
+            guard case .loading = states[track.id] else { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return savableText(of: track)
+    }
+
+    private func savableText(of track: Track) -> String? {
+        switch states[track.id] {
+        case .synced(let lines):
+            return lines.map { line in
+                let minutes = Int(line.time) / 60
+                let seconds = line.time - Double(minutes * 60)
+                return String(format: "[%02d:%05.2f] %@", minutes, seconds, line.text)
+            }.joined(separator: "\n")
+        case .plain(let text): return text
+        default: return nil
+        }
+    }
+
+    /// Reads lyrics saved by `lyricsForDownload`.
+    private static func state(fromSaved text: String) -> State {
+        let lines = parse(text)
+        return lines.isEmpty ? .plain(text) : .synced(lines)
+    }
+
+    /// Lyrics without timestamps, for the song file's own lyrics field.
+    static func plainText(fromSaved text: String) -> String {
+        let lines = parse(text)
+        return lines.isEmpty ? text : lines.map(\.text).joined(separator: "\n")
     }
 
     /// Some titles repeat the artist, as in "Artist - Song".

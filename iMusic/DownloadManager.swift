@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import AVFoundation
 import SwiftUI
 import Combine
 
@@ -68,6 +69,13 @@ final class DownloadManager: ObservableObject {
                 // The temporary file is private to the app; make it readable like a normal download.
                 try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: destination.path)
 
+                // Lyrics are optional: the song is kept even if none are found.
+                let lyrics = await LyricsStore.shared.lyricsForDownload(track)
+                if let lyrics {
+                    try? lyrics.write(to: Self.lyricsFile(for: destination), atomically: true, encoding: .utf8)
+                }
+                await Self.tagFile(destination, track: track, lyrics: lyrics)
+
                 active[track.id] = nil
                 fileNames[track.id] = destination.lastPathComponent
                 tracks.insert(track, at: 0)
@@ -82,6 +90,7 @@ final class DownloadManager: ObservableObject {
     func remove(_ track: Track) {
         if let file = localFile(for: track) {
             try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
+            try? FileManager.default.trashItem(at: Self.lyricsFile(for: file), resultingItemURL: nil)
         }
         fileNames[track.id] = nil
         tracks.removeAll { $0.id == track.id }
@@ -98,6 +107,56 @@ final class DownloadManager: ObservableObject {
     func openFolder() {
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         NSWorkspace.shared.open(Self.folder)
+    }
+
+    // MARK: Lyrics
+
+    /// "Artist - Song.lrc" next to "Artist - Song.m4a". Many music players read these.
+    private static func lyricsFile(for audioFile: URL) -> URL {
+        audioFile.deletingPathExtension().appendingPathExtension("lrc")
+    }
+
+    func savedLyrics(for track: Track) -> String? {
+        guard let file = localFile(for: track) else { return nil }
+        return try? String(contentsOf: Self.lyricsFile(for: file), encoding: .utf8)
+    }
+
+    /// Saves lyrics for a song that was downloaded before lyrics were saved.
+    func saveLyrics(_ text: String, for track: Track) {
+        guard let file = localFile(for: track) else { return }
+        let lyricsFile = Self.lyricsFile(for: file)
+        guard !FileManager.default.fileExists(atPath: lyricsFile.path) else { return }
+        try? text.write(to: lyricsFile, atomically: true, encoding: .utf8)
+        Task { await Self.tagFile(file, track: track, lyrics: text) }
+    }
+
+    /// Writes the title, artist, album and lyrics into an .m4a file, so Music,
+    /// QuickTime and Finder show them. The audio is copied as is, not re-encoded.
+    private static func tagFile(_ file: URL, track: Track, lyrics: String?) async {
+        guard file.pathExtension == "m4a",
+              let session = AVAssetExportSession(asset: AVURLAsset(url: file),
+                                                 presetName: AVAssetExportPresetPassthrough) else { return }
+        func item(_ identifier: AVMetadataIdentifier, _ value: String) -> AVMetadataItem {
+            let item = AVMutableMetadataItem()
+            item.identifier = identifier
+            item.value = value as NSString
+            return item
+        }
+        var items = [item(.iTunesMetadataSongName, track.displayName),
+                     item(.iTunesMetadataArtist, track.displayArtist)]
+        if !track.displayAlbum.isEmpty { items.append(item(.iTunesMetadataAlbum, track.displayAlbum)) }
+        if let lyrics { items.append(item(.iTunesMetadataLyrics, LyricsStore.plainText(fromSaved: lyrics))) }
+        session.metadata = items
+
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
+        do {
+            try await session.export(to: temp, as: .m4a)
+            _ = try FileManager.default.replaceItemAt(file, withItemAt: temp)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        } catch {
+            // The untagged file still plays, and the app still has the .lrc lyrics.
+            try? FileManager.default.removeItem(at: temp)
+        }
     }
 
     // MARK: Helpers
