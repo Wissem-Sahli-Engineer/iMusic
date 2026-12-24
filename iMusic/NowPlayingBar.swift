@@ -8,15 +8,7 @@ struct NowPlayingBar: View {
 
     var body: some View {
         HStack(spacing: 18) {
-            HStack(spacing: 14) {
-                control("backward.fill", "Previous", size: 14) { player.previous() }
-                    .disabled(isIdle)
-                control(player.isPlaying ? "pause.fill" : "play.fill",
-                        player.isPlaying ? "Pause" : "Play", size: 20) { player.togglePlayPause() }
-                    .disabled(isIdle)
-                control("forward.fill", "Next", size: 14) { player.next() }
-                    .disabled(!player.hasNext)
-            }
+            TransportControls(player: player)
 
             HStack(spacing: 12) {
                 Artwork(urlString: player.currentTrack?.image, cornerRadius: 6)
@@ -32,6 +24,17 @@ struct NowPlayingBar: View {
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            HStack(spacing: 4) {
+                if let track = player.currentTrack { LikeButton(track: track) }
+                Button { MiniPlayerController.shared.toggle() } label: {
+                    Image(systemName: "pip").font(.system(size: 13)).foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Mini Player with Lyrics")
+                .accessibilityLabel("Mini Player")
             }
 
             HStack(spacing: 6) {
@@ -51,6 +54,23 @@ struct NowPlayingBar: View {
         .padding(.horizontal, 20)
         .padding(.bottom, 14)
     }
+}
+
+/// Previous, play / pause and next.
+struct TransportControls: View {
+    @ObservedObject var player: PlayerManager
+
+    var body: some View {
+        HStack(spacing: 14) {
+            control("backward.fill", "Previous", size: 14) { player.previous() }
+                .disabled(player.nowPlaying.isEmpty)
+            control(player.isPlaying ? "pause.fill" : "play.fill",
+                    player.isPlaying ? "Pause" : "Play", size: 20) { player.togglePlayPause() }
+                .disabled(player.nowPlaying.isEmpty)
+            control("forward.fill", "Next", size: 14) { player.next() }
+                .disabled(!player.hasNext)
+        }
+    }
 
     private func control(_ icon: String, _ label: String, size: CGFloat,
                          action: @escaping () -> Void) -> some View {
@@ -67,7 +87,7 @@ struct NowPlayingBar: View {
 }
 
 /// Thin progress line that can be dragged to seek.
-private struct ProgressScrubber: View {
+struct ProgressScrubber: View {
     @ObservedObject var progress: PlaybackProgress
     @State private var dragFraction: Double?
 

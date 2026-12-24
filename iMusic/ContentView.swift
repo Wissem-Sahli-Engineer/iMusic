@@ -2,9 +2,10 @@ import SwiftUI
 
 struct ContentView: View {
     private enum Page: Hashable {
-        case search, home, genre(Genre)
+        case search, home, liked, genre(Genre)
     }
 
+    @Environment(\.openWindow) private var openWindow
     @State private var page: Page? = .home
     @StateObject private var catalog = CatalogStore()
     @State private var searchedFor = ""
@@ -22,6 +23,9 @@ struct ContentView: View {
             List(selection: $page) {
                 Label("Search", systemImage: "magnifyingglass").tag(Page.search)
                 Label("Home", systemImage: "house").tag(Page.home)
+                Section("Library") {
+                    Label("Liked Songs", systemImage: "heart").tag(Page.liked)
+                }
                 Section("Genres") {
                     ForEach(Genre.all) { genre in
                         Label(genre.name, systemImage: genre.icon).tag(Page.genre(genre))
@@ -35,6 +39,7 @@ struct ContentView: View {
                 switch page ?? .home {
                 case .search: searchPage
                 case .home: HomePage(catalog: catalog) { page = .genre($0) }
+                case .liked: LikedSongsPage()
                 case .genre(let genre): GenrePage(genre: genre, catalog: catalog).id(genre)
                 }
             }
@@ -45,6 +50,10 @@ struct ContentView: View {
         .navigationTitle("iMusic")
         .tint(.musicAccent)
         .frame(minWidth: 860, minHeight: 560)
+        .onAppear {
+            MiniPlayerController.shared.openMainWindow = { openWindow(id: "main") }
+            MiniPlayerController.shared.start()
+        }
     }
 
     private var searchField: some View {

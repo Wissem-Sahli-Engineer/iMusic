@@ -69,33 +69,9 @@ struct GenrePage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                HStack(alignment: .bottom, spacing: 24) {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(genre.gradient)
-                        .overlay {
-                            Image(systemName: genre.icon)
-                                .font(.system(size: 64, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.92))
-                        }
-                        .frame(width: 190, height: 190)
-                        .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(genre.name).font(.system(size: 32, weight: .bold))
-                        Text("\(tracks.count) songs from \(tracks.first?.source.label ?? "Zade")").foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
-                            Button { play(tracks) } label: {
-                                Label("Play", systemImage: "play.fill").frame(width: 84)
-                            }
-                            Button { play(tracks.shuffled()) } label: {
-                                Label("Shuffle", systemImage: "shuffle").frame(width: 84)
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .disabled(tracks.isEmpty)
-                        .padding(.top, 10)
-                    }
-                }
+                CollectionHeader(title: genre.name, icon: genre.icon, gradient: genre.gradient,
+                                 subtitle: "\(tracks.count) songs from \(tracks.first?.source.label ?? "Zade")",
+                                 tracks: tracks)
 
                 switch catalog.shelves[genre.id] {
                 case .loaded(let tracks):
@@ -113,6 +89,45 @@ struct GenrePage: View {
             .padding(28)
         }
         .task(id: genre) { catalog.load(genre) }
+    }
+}
+
+/// Large tile, title and Play / Shuffle buttons at the top of a song list.
+struct CollectionHeader: View {
+    let title: String
+    let icon: String
+    let gradient: LinearGradient
+    let subtitle: String
+    let tracks: [Track]
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 24) {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(gradient)
+                .overlay {
+                    Image(systemName: icon)
+                        .font(.system(size: 64, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.92))
+                }
+                .frame(width: 190, height: 190)
+                .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.system(size: 32, weight: .bold))
+                Text(subtitle).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Button { play(tracks) } label: {
+                        Label("Play", systemImage: "play.fill").frame(width: 84)
+                    }
+                    Button { play(tracks.shuffled()) } label: {
+                        Label("Shuffle", systemImage: "shuffle").frame(width: 84)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(tracks.isEmpty)
+                .padding(.top, 10)
+            }
+        }
     }
 
     private func play(_ list: [Track]) {

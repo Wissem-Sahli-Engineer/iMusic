@@ -82,6 +82,11 @@ struct TrackCard: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
+        .contextMenu {
+            Button(LikedSongs.shared.contains(track) ? "Remove from Liked Songs" : "Add to Liked Songs") {
+                LikedSongs.shared.toggle(track)
+            }
+        }
         .help("\(track.displayName) – \(track.displayArtist)")
         .accessibilityLabel("\(track.displayName), \(track.displayArtist)")
     }
@@ -144,6 +149,8 @@ struct SongRow: View {
             Text(track.displayAlbum)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+            LikeButton(track: track)
 
             Text(track.duration.map { formatTime(Double($0)) } ?? "")
                 .monospacedDigit()
