@@ -110,6 +110,7 @@ struct SongRow: View {
     let tracks: [Track]
     let striped: Bool
     @ObservedObject private var player = PlayerManager.shared
+    @ObservedObject private var downloads = DownloadManager.shared
     @State private var hovering = false
 
     private var isCurrent: Bool { player.currentTrack?.id == track.id }
@@ -152,6 +153,12 @@ struct SongRow: View {
 
             LikeButton(track: track)
 
+            if DownloadManager.canDownload(track) {
+                DownloadButton(track: track)
+            } else {
+                Color.clear.frame(width: 22) // keeps columns lined up
+            }
+
             Text(track.duration.map { formatTime(Double($0)) } ?? "")
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -169,13 +176,52 @@ struct SongRow: View {
         .onTapGesture(count: 2, perform: activate)
         .onHover { hovering = $0 }
         .contextMenu {
-            // Kept from the old Zade list's Download button.
-            if track.source == .zade {
-                Button("Download") {
-                    _ = try? DownloadManager.download(url: track.audio, title: track.displayName)
+            if DownloadManager.canDownload(track) {
+                if case .finished = downloads.states[track.id] {
+                    Button("Show in Finder") { downloads.reveal(track) }
+                } else {
+                    Button("Download") { downloads.download(track) }
+                        .disabled(downloads.states[track.id] == .downloading)
                 }
             }
         }
+    }
+}
+
+/// Download button for a song row: an arrow, a spinner while saving,
+/// then a checkmark that shows the file in Finder.
+struct DownloadButton: View {
+    let track: Track
+    @ObservedObject private var downloads = DownloadManager.shared
+
+    var body: some View {
+        Group {
+            switch downloads.states[track.id] {
+            case .downloading:
+                ProgressView().controlSize(.mini)
+                    .accessibilityLabel("Downloading \(track.displayName)")
+            case .finished:
+                Button { downloads.reveal(track) } label: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.musicAccent)
+                }
+                .help("Downloaded – Show in Finder")
+                .accessibilityLabel("Show \(track.displayName) in Finder")
+            case .failed(let message):
+                Button { downloads.download(track) } label: {
+                    Image(systemName: "exclamationmark.arrow.circlepath").foregroundStyle(.orange)
+                }
+                .help("Download failed: \(message). Click to try again.")
+                .accessibilityLabel("Download failed. Try again")
+            case nil:
+                Button { downloads.download(track) } label: {
+                    Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
+                }
+                .help("Download to your Downloads folder")
+                .accessibilityLabel("Download \(track.displayName)")
+            }
+        }
+        .buttonStyle(.plain)
+        .frame(width: 22)
     }
 }
 

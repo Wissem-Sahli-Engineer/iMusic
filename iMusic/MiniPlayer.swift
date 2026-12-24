@@ -6,7 +6,7 @@ import Combine
 /// minimized or closed while a song is loaded.
 final class MiniPlayerController: ObservableObject {
     static let shared = MiniPlayerController()
-    static let width: CGFloat = 320
+    static let size = NSSize(width: 340, height: 128)
 
     /// Set by the main window; reopens it after it was closed.
     var openMainWindow: (() -> Void)?
@@ -83,17 +83,6 @@ final class MiniPlayerController: ObservableObject {
 
     // MARK: Panel
 
-    static func height(showsLyrics: Bool) -> CGFloat { showsLyrics ? 372 : 152 }
-
-    func resize(showsLyrics: Bool) {
-        guard let panel else { return }
-        var frame = panel.frame
-        let height = Self.height(showsLyrics: showsLyrics)
-        frame.origin.y += frame.height - height   // keep the top edge still
-        frame.size.height = height
-        panel.setFrame(frame, display: true, animate: true)
-    }
-
     private func show() {
         let panel = self.panel ?? makePanel()
         self.panel = panel
@@ -101,8 +90,7 @@ final class MiniPlayerController: ObservableObject {
     }
 
     private func makePanel() -> NSPanel {
-        let lyrics = UserDefaults.standard.object(forKey: MiniPlayerView.lyricsKey) as? Bool ?? true
-        let size = NSSize(width: Self.width, height: Self.height(showsLyrics: lyrics))
+        let size = Self.size
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .floating
@@ -130,26 +118,24 @@ private final class ClickThroughHostingView: NSHostingView<MiniPlayerView> {
 }
 
 struct MiniPlayerView: View {
-    static let lyricsKey = "miniPlayerShowsLyrics"
-
     @ObservedObject private var player = PlayerManager.shared
-    @AppStorage(MiniPlayerView.lyricsKey) private var showsLyrics = true
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 12) {
+        VStack(spacing: 6) {
+            HStack(spacing: 10) {
                 Artwork(urlString: player.currentTrack?.image, cornerRadius: 8)
-                    .frame(width: 64, height: 64)
-                VStack(alignment: .leading, spacing: 2) {
+                    .frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 1) {
                     Text(player.nowPlaying.isEmpty ? "Not Playing" : player.nowPlaying)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                     if let track = player.currentTrack {
-                        Text(track.displayArtist).font(.system(size: 12)).foregroundStyle(.secondary)
-                        Text(track.displayAlbum).font(.system(size: 11)).foregroundStyle(.tertiary)
+                        Text(track.displayArtist).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(track.displayAlbum).font(.system(size: 10)).foregroundStyle(.secondary)
                     }
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                TransportControls(player: player)
                 VStack(spacing: 4) {
                     icon("xmark", "Close Mini Player") { MiniPlayerController.shared.close() }
                     icon("arrow.up.left.and.arrow.down.right", "Open iMusic") {
@@ -157,47 +143,24 @@ struct MiniPlayerView: View {
                     }
                 }
             }
-            .contentShape(Rectangle())
-            .gesture(WindowDragGesture())
-
             ProgressScrubber(progress: player.progress)
-
-            HStack {
-                if let track = player.currentTrack {
-                    LikeButton(track: track)
-                } else {
-                    Color.clear.frame(width: 24, height: 24)
-                }
-                Spacer()
-                TransportControls(player: player)
-                Spacer()
-                icon("quote.bubble\(showsLyrics ? ".fill" : "")", showsLyrics ? "Hide Lyrics" : "Show Lyrics") {
-                    showsLyrics.toggle()
-                    MiniPlayerController.shared.resize(showsLyrics: showsLyrics)
-                }
-            }
-
-            if showsLyrics {
-                Divider()
-                LyricsView(track: player.currentTrack, progress: player.progress)
-            }
+            CurrentLyric(track: player.currentTrack, progress: player.progress)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.primary.opacity(0.12))
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(WindowDragGesture())
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .tint(.musicAccent)
     }
 
     private func icon(_ name: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .frame(width: 24, height: 24)
+                .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

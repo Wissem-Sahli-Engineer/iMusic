@@ -81,77 +81,48 @@ final class LyricsStore: ObservableObject {
     }
 }
 
-struct LyricsView: View {
+/// Shows only the line being sung, and moves on with the song.
+struct CurrentLyric: View {
     let track: Track?
     @ObservedObject var progress: PlaybackProgress
     @ObservedObject private var store = LyricsStore.shared
 
     var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .task(id: track?.id) {
-                if let track { await store.load(track) }
+        ZStack {
+            if let line {
+                Text(line.text.isEmpty ? "♪" : line.text)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.center)
+                    .id(line.id)
+                    .transition(.push(from: .bottom).combined(with: .opacity))
+            } else {
+                Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
             }
-    }
-
-    @ViewBuilder private var content: some View {
-        if let track {
-            switch store.states[track.id] {
-            case .synced(let lines): synced(lines)
-            case .plain(let text):
-                ScrollView {
-                    Text(text)
-                        .font(.system(size: 14, weight: .medium))
-                        .lineSpacing(5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
-                }
-                .scrollIndicators(.never)
-            case .instrumental: message("Instrumental", "pianokeys")
-            case .notFound: message("No lyrics found for this song", "quote.bubble")
-            case .failed:
-                VStack(spacing: 8) {
-                    message("Couldn’t load lyrics", "wifi.exclamationmark")
-                    Button("Try Again") { Task { await store.load(track) } }.controlSize(.small)
-                }
-            case .loading, nil: ProgressView().controlSize(.small)
-            }
-        } else {
-            message("No lyrics for this song", "quote.bubble")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .animation(.easeInOut(duration: 0.3), value: line?.id)
+        .task(id: track?.id) {
+            if let track { await store.load(track) }
         }
     }
 
-    private func synced(_ lines: [LyricsStore.Line]) -> some View {
-        let current = lines.last { $0.time <= progress.currentTime + 0.3 }?.id
-        return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(lines) { line in
-                        Button { PlayerManager.shared.seek(to: line.time) } label: {
-                            Text(line.text.isEmpty ? "♪" : line.text)
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(.primary.opacity(line.id == current ? 1 : 0.35))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .id(line.id)
-                    }
-                }
-                .padding(.vertical, 60)
-            }
-            .scrollIndicators(.never)
-            .onChange(of: current, initial: true) {
-                withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(current ?? lines.first?.id, anchor: .center) }
-            }
-        }
+    private var line: LyricsStore.Line? {
+        guard let track, case .synced(let lines) = store.states[track.id] else { return nil }
+        // Before the first line, show a note until the singing starts.
+        return lines.last { $0.time <= progress.currentTime + 0.3 } ?? LyricsStore.Line(id: -1, time: 0, text: "")
     }
 
-    private func message(_ text: String, _ icon: String) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon).font(.system(size: 20))
-            Text(text).font(.system(size: 12))
+    private var message: String {
+        guard let track else { return "No lyrics for this song" }
+        switch store.states[track.id] {
+        case .loading, nil: return "Finding lyrics…"
+        case .instrumental: return "Instrumental"
+        case .failed: return "Couldn’t load lyrics"
+        case .plain: return "No timed lyrics for this song"
+        case .notFound, .synced: return "No lyrics found for this song"
         }
-        .foregroundStyle(.secondary)
     }
 }

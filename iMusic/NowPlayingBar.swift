@@ -102,8 +102,8 @@ struct ProgressScrubber: View {
             Text(formatTime(fraction * progress.duration))
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(.primary.opacity(0.25))
-                    Capsule().fill(.primary.opacity(0.6)).frame(width: geo.size.width * fraction)
+                    Capsule().fill(Color.primary.opacity(0.2))
+                    Capsule().fill(Color.primary.opacity(0.85)).frame(width: geo.size.width * fraction)
                 }
                 .frame(height: dragFraction == nil ? 4 : 6)
                 .frame(maxHeight: .infinity)

@@ -15,5 +15,11 @@ struct MusicAppApp: App {
                     .keyboardShortcut("m", modifiers: [.command, .option])
             }
         }
+
+        MenuBarExtra {
+            MenuBarMenu()
+        } label: {
+            Image(nsImage: .menuBarNote)
+        }
     }
 }
