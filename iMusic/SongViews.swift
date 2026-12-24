@@ -153,11 +153,11 @@ struct SongRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.displayName).foregroundStyle(isCurrent ? Color.musicAccent : .primary)
-                Text(track.displayArtist).font(.system(size: 12)).foregroundStyle(.secondary)
+                PageLink.artist(track).font(.system(size: 12)).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(track.displayAlbum)
+            PageLink.album(track)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
 

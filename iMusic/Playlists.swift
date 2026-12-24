@@ -193,6 +193,13 @@ struct TrackMenu: View {
     var body: some View {
         Button("Play Next") { PlayerManager.shared.playNext(track) }
         Button("Play Last") { PlayerManager.shared.playLast(track) }
+        if track.hasArtist {
+            Divider()
+            Button("Go to Artist") { Navigator.shared.open(.artist(track.displayArtist)) }
+            if !track.displayAlbum.isEmpty {
+                Button("Go to Album") { Navigator.shared.open(.album(track.displayAlbum, artist: track.displayArtist)) }
+            }
+        }
         Divider()
         Menu("Add to Playlist") {
             Button("New Playlist…") { store.startNew(with: [track]) }
@@ -217,7 +224,7 @@ struct PlaylistPage: View {
                     CollectionHeader(
                         title: playlist.name, icon: "music.note.list", gradient: playlist.gradient,
                         subtitle: summary(playlist.tracks), tracks: playlist.tracks,
-                        covers: playlist.tracks.compactMap(\.image)
+                        covers: playlist.tracks.covers
                     )
                     if playlist.tracks.isEmpty {
                         ContentUnavailableView("No Songs Yet", systemImage: "music.note.list",

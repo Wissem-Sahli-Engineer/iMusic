@@ -28,8 +28,8 @@ struct LyricsPage: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(player.nowPlaying).font(.system(size: 20, weight: .bold))
                         if let track = player.currentTrack {
-                            Text(track.displayArtist).font(.system(size: 15)).foregroundStyle(.secondary)
-                            Text(track.displayAlbum).font(.system(size: 13)).foregroundStyle(.secondary)
+                            PageLink.artist(track).font(.system(size: 15)).foregroundStyle(.secondary)
+                            PageLink.album(track).font(.system(size: 13)).foregroundStyle(.secondary)
                         }
                     }
                     .lineLimit(2)

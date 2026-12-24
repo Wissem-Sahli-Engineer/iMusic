@@ -2,7 +2,10 @@ import SwiftUI
 
 @main
 struct MusicAppApp: App {
-    init() { NowPlayingCenter.shared.start() }
+    init() {
+        NowPlayingCenter.shared.start()
+        PlayHistory.shared.start()
+    }
 
     var body: some Scene {
         WindowGroup(id: "main") {

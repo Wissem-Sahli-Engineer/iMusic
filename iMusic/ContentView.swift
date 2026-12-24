@@ -2,11 +2,13 @@ import SwiftUI
 
 struct ContentView: View {
     private enum Page: Hashable {
-        case search, home, liked, myMusic, downloads, playlist(Playlist.ID), genre(Genre)
+        case search, home, liked, myMusic, downloads, playlist(Playlist.ID), genre(Genre), detail(Navigator.Destination)
     }
 
     @Environment(\.openWindow) private var openWindow
     @State private var page: Page? = .home
+    /// Where Back goes from an artist or album page.
+    @State private var trail: [Page] = []
     @StateObject private var catalog = CatalogStore()
     @State private var searchedFor = ""
 
@@ -57,12 +59,17 @@ struct ContentView: View {
             Group {
                 switch page ?? .home {
                 case .search: searchPage
-                case .home: HomePage(catalog: catalog) { page = .genre($0) }
+                case .home: HomePage(catalog: catalog, known: knownSongs) { page = .genre($0) }
                 case .liked: LikedSongsPage()
                 case .myMusic: MyMusicPage()
                 case .downloads: DownloadsPage()
                 case .playlist(let id): PlaylistPage(id: id).id(id)
                 case .genre(let genre): GenrePage(genre: genre, catalog: catalog).id(genre)
+                case .detail(let destination):
+                    DestinationPage(destination: destination, known: knownSongs) {
+                        page = trail.popLast() ?? .home
+                    }
+                    .id(destination)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -71,7 +78,16 @@ struct ContentView: View {
                 if lyrics.isOpen { LyricsPage().transition(.move(edge: .bottom).combined(with: .opacity)) }
             }
             .animation(.easeInOut(duration: 0.3), value: lyrics.isOpen)
-            .onChange(of: page) { lyrics.isOpen = false }
+            .onChange(of: page) {
+                lyrics.isOpen = false
+                if case .detail = page {} else { trail = [] }
+            }
+            .onReceive(Navigator.shared.opened) { destination in
+                lyrics.isOpen = false
+                if page == .detail(destination) { return }
+                trail.append(page ?? .home)
+                page = .detail(destination)
+            }
 
             if showsQueue {
                 Divider()
@@ -102,6 +118,16 @@ struct ContentView: View {
             MiniPlayerController.shared.openMainWindow = { openWindow(id: "main") }
             MiniPlayerController.shared.start()
         }
+    }
+
+    /// Every song the app already has, the person's own first. Used for artist and album pages.
+    private var knownSongs: [Track] {
+        let shelves = catalog.shelves.values.flatMap { shelf -> [Track] in
+            if case .loaded(let tracks) = shelf { tracks } else { [] }
+        }
+        return MyMusic.shared.tracks + DownloadManager.shared.tracks + LikedSongs.shared.tracks
+            + playlists.playlists.flatMap(\.tracks) + PlayHistory.shared.entries.map(\.track)
+            + player.queue + zadeResults + jamendoResults + shelves
     }
 
     private var isRenaming: Bool {

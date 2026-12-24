@@ -78,6 +78,7 @@ final class MyMusic: ObservableObject {
         for playlist in PlaylistStore.shared.playlists { PlaylistStore.shared.remove(track, from: playlist.id) }
         if LikedSongs.shared.contains(track) { LikedSongs.shared.toggle(track) }
         PlayerManager.shared.removeFromQueue(track)
+        PlayHistory.shared.forget(track)
     }
 
     func search(_ text: String) -> [Track] {

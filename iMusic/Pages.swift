@@ -3,6 +3,7 @@ import SwiftUI
 /// Rows of cover art, one per genre.
 struct HomePage: View {
     @ObservedObject var catalog: CatalogStore
+    let known: [Track]
     let openGenre: (Genre) -> Void
 
     var body: some View {
@@ -11,6 +12,7 @@ struct HomePage: View {
                 Text("Home")
                     .font(.system(size: 32, weight: .bold))
                     .padding(.horizontal, 28)
+                PersonalShelves(known: known)
                 ForEach(Genre.all) { genre in
                     shelf(genre).task { catalog.load(genre) }
                 }
