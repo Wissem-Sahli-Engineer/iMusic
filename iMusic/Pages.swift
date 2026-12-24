@@ -102,15 +102,10 @@ struct CollectionHeader: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 24) {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(gradient)
-                .overlay {
-                    Image(systemName: icon)
-                        .font(.system(size: 64, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.92))
-                }
+            CollectionCover(title: title, icon: icon, fallback: gradient)
                 .frame(width: 190, height: 190)
                 .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
+                .accessibilityHidden(true) // the title is right beside it
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.system(size: 32, weight: .bold))
                 Text(subtitle).foregroundStyle(.secondary)
@@ -155,21 +150,8 @@ struct GenreTiles: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 16)], spacing: 16) {
             ForEach(Genre.all) { genre in
                 Button { openGenre(genre) } label: {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(genre.gradient)
+                    CollectionCover(title: genre.name, icon: genre.icon, fallback: genre.gradient, isTile: true)
                         .frame(height: 112)
-                        .overlay(alignment: .topTrailing) {
-                            Image(systemName: genre.icon)
-                                .font(.system(size: 40))
-                                .foregroundStyle(.white.opacity(0.35))
-                                .padding(14)
-                        }
-                        .overlay(alignment: .bottomLeading) {
-                            Text(genre.name)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(12)
-                        }
                 }
                 .buttonStyle(.plain)
             }
