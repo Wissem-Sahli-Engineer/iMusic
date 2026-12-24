@@ -37,6 +37,8 @@ final class NowPlayingCenter {
             player.$currentTrack.removeDuplicates().map { _ in () },
             player.progress.$duration.removeDuplicates().map { _ in () }
         )
+        // The Next button depends on these.
+        .merge(with: player.$queue.map { _ in () }, player.$repeatMode.map { _ in () })
         .receive(on: DispatchQueue.main)
         .sink { [weak self] in self?.update(player) }
         .store(in: &cancellables)

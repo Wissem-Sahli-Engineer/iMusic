@@ -32,6 +32,11 @@ final class PlayerManager: ObservableObject {
         }
     }
 
+    /// What happens at the end of the list, or of the song.
+    @Published var repeatMode = RepeatMode(rawValue: UserDefaults.standard.string(forKey: "repeatMode") ?? "") ?? .off {
+        didSet { UserDefaults.standard.set(repeatMode.rawValue, forKey: "repeatMode") }
+    }
+
     private var isYouTube: Bool { currentTrack?.source == .youtube }
 
     private init() {
@@ -48,7 +53,7 @@ final class PlayerManager: ObservableObject {
             .sink { [weak self] note in
                 guard let self, let item = note.object as? AVPlayerItem,
                       item === self.player.currentItem else { return }
-                if self.hasNext { self.next() }
+                self.songEnded()
             }
             .store(in: &cancellables)
 
@@ -71,8 +76,8 @@ final class PlayerManager: ObservableObject {
             self.isPlaying = playing
         }
         youtube.onEnded = { [weak self] in
-            guard let self, self.isYouTube, self.hasNext else { return }
-            self.next()
+            guard let self, self.isYouTube else { return }
+            self.songEnded()
         }
     }
 
@@ -128,12 +133,21 @@ final class PlayerManager: ObservableObject {
 
     var hasNext: Bool {
         guard let index else { return false }
-        return index + 1 < queue.count
+        return index + 1 < queue.count || repeatMode == .all
     }
 
     func next() {
-        guard let index, index + 1 < queue.count else { return }
-        play(queue[index + 1], in: queue)
+        guard hasNext, let index else { return }
+        play(queue[(index + 1) % queue.count], in: queue)
+    }
+
+    private func songEnded() {
+        if repeatMode == .one {
+            seek(to: 0)
+            resume()
+        } else if hasNext {
+            next()
+        }
     }
 
     /// Restarts the song, or goes back one if it has only just started.
@@ -143,5 +157,29 @@ final class PlayerManager: ObservableObject {
         } else {
             seek(to: 0)
         }
+    }
+
+    // MARK: Up Next
+
+    var upNext: [Track] { index.map { Array(queue[($0 + 1)...]) } ?? [] }
+
+    func playNext(_ track: Track) { placeInQueue(track, before: upNext.first { $0.id != track.id }) }
+    func playLast(_ track: Track) { placeInQueue(track, before: nil) }
+
+    /// Puts a song before another one that is up next, or last.
+    /// With nothing loaded, it starts playing.
+    func placeInQueue(_ track: Track, before target: Track?) {
+        guard let currentTrack else { return play(track, in: [track]) }
+        guard track.id != currentTrack.id else { return }
+        queue.place(track, before: target)
+    }
+
+    func removeFromQueue(_ track: Track) {
+        guard track.id != currentTrack?.id else { return }
+        queue.removeAll { $0.id == track.id }
+    }
+
+    func clearUpNext() {
+        if let index { queue.removeSubrange((index + 1)...) }
     }
 }

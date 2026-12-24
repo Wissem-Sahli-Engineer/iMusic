@@ -99,10 +99,18 @@ struct CollectionHeader: View {
     let gradient: LinearGradient
     let subtitle: String
     let tracks: [Track]
+    /// Song covers to show instead of drawn artwork.
+    var covers: [String] = []
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 24) {
-            CollectionCover(title: title, icon: icon, fallback: gradient)
+            Group {
+                if covers.isEmpty {
+                    CollectionCover(title: title, icon: icon, fallback: gradient)
+                } else {
+                    MosaicCover(covers: covers)
+                }
+            }
                 .frame(width: 190, height: 190)
                 .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
                 .accessibilityHidden(true) // the title is right beside it

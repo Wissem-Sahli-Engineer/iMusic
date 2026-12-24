@@ -81,10 +81,9 @@ struct TrackCard: View {
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
         .contextMenu {
-            Button(LikedSongs.shared.contains(track) ? "Remove from Liked Songs" : "Add to Liked Songs") {
-                LikedSongs.shared.toggle(track)
-            }
+            TrackMenu(track: track)
         }
+        .draggable(track)
         .help("\(track.displayName) – \(track.displayArtist)")
         .accessibilityLabel("\(track.displayName), \(track.displayArtist)")
     }
@@ -93,11 +92,22 @@ struct TrackCard: View {
 /// Song list with striped rows.
 struct SongList: View {
     let tracks: [Track]
+    /// Set for a playlist: its songs can be reordered and removed.
+    var playlistID: Playlist.ID?
 
     var body: some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                SongRow(track: track, tracks: tracks, striped: index.isMultiple(of: 2))
+                let row = SongRow(track: track, tracks: tracks, striped: index.isMultiple(of: 2), playlistID: playlistID)
+                if let playlistID {
+                    row.modifier(SongDrop { PlaylistStore.shared.place($0, before: track, in: playlistID) })
+                } else {
+                    row
+                }
+            }
+            if let playlistID {
+                Color.clear.frame(height: 40).contentShape(Rectangle())
+                    .modifier(SongDrop { PlaylistStore.shared.place($0, before: nil, in: playlistID) })
             }
         }
     }
@@ -107,6 +117,7 @@ struct SongRow: View {
     let track: Track
     let tracks: [Track]
     let striped: Bool
+    var playlistID: Playlist.ID?
     @ObservedObject private var player = PlayerManager.shared
     @ObservedObject private var downloads = DownloadManager.shared
     @State private var hovering = false
@@ -174,7 +185,13 @@ struct SongRow: View {
         .onTapGesture { LyricsScreen.shared.open(track, in: tracks) }
         .accessibilityAction(named: "Show Lyrics") { LyricsScreen.shared.open(track, in: tracks) }
         .onHover { hovering = $0 }
+        .draggable(track)
         .contextMenu {
+            TrackMenu(track: track)
+            if let playlistID {
+                Button("Remove from Playlist") { PlaylistStore.shared.remove(track, from: playlistID) }
+            }
+            Divider()
             if DownloadManager.canDownload(track) {
                 if case .finished = downloads.state(of: track) {
                     Button("Show in Finder") { downloads.reveal(track) }

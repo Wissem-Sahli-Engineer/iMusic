@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     private enum Page: Hashable {
-        case search, home, liked, downloads, genre(Genre)
+        case search, home, liked, downloads, playlist(Playlist.ID), genre(Genre)
     }
 
     @Environment(\.openWindow) private var openWindow
@@ -18,6 +18,8 @@ struct ContentView: View {
     @State private var status = ""
     @StateObject private var player = PlayerManager.shared
     @ObservedObject private var lyrics = LyricsScreen.shared
+    @ObservedObject private var playlists = PlaylistStore.shared
+    @AppStorage("showsQueue") private var showsQueue = false
 
     var body: some View {
         NavigationSplitView {
@@ -28,6 +30,17 @@ struct ContentView: View {
                     Label("Liked Songs", systemImage: "heart").tag(Page.liked)
                     Label("Downloads", systemImage: "arrow.down.circle").tag(Page.downloads)
                 }
+                Section("Playlists") {
+                    ForEach(playlists.playlists) { playlist in
+                        PlaylistLabel(playlist: playlist).tag(Page.playlist(playlist.id))
+                    }
+                    Button { playlists.startNew() } label: {
+                        Label("New Playlist…", systemImage: "plus")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
                 Section("Genres") {
                     ForEach(Genre.all) { genre in
                         Label(genre.name, systemImage: genre.icon).tag(Page.genre(genre))
@@ -37,12 +50,14 @@ struct ContentView: View {
             .safeAreaInset(edge: .top, spacing: 4) { searchField }
             .navigationSplitViewColumnWidth(min: 190, ideal: 215, max: 280)
         } detail: {
+            HStack(spacing: 0) {
             Group {
                 switch page ?? .home {
                 case .search: searchPage
                 case .home: HomePage(catalog: catalog) { page = .genre($0) }
                 case .liked: LikedSongsPage()
                 case .downloads: DownloadsPage()
+                case .playlist(let id): PlaylistPage(id: id).id(id)
                 case .genre(let genre): GenrePage(genre: genre, catalog: catalog).id(genre)
                 }
             }
@@ -53,16 +68,48 @@ struct ContentView: View {
             }
             .animation(.easeInOut(duration: 0.3), value: lyrics.isOpen)
             .onChange(of: page) { lyrics.isOpen = false }
+
+            if showsQueue {
+                Divider()
+                QueuePanel().frame(width: 270)
+            }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) { NowPlayingBar() }
             .overlay(alignment: .bottomTrailing) { youtubePanel }
         }
         .navigationTitle("iMusic")
+        .alert(isRenaming ? "Rename Playlist" : "New Playlist", isPresented: isNaming) {
+            TextField("Name", text: $playlists.nameField)
+            Button(isRenaming ? "Rename" : "Create") {
+                if let made = playlists.finishNaming(), made.tracks.isEmpty { page = .playlist(made.id) }
+            }
+            Button("Cancel", role: .cancel) { playlists.naming = nil }
+        }
+        .confirmationDialog("Delete “\(playlists.deleting?.name ?? "")”?", isPresented: isDeleting,
+                            presenting: playlists.deleting) { playlist in
+            Button("Delete Playlist", role: .destructive) {
+                if page == .playlist(playlist.id) { page = .home }
+                playlists.delete(playlist)
+            }
+        } message: { _ in Text("The songs themselves are not deleted.") }
         .tint(.musicAccent)
         .frame(minWidth: 860, minHeight: 560)
         .onAppear {
             MiniPlayerController.shared.openMainWindow = { openWindow(id: "main") }
             MiniPlayerController.shared.start()
         }
+    }
+
+    private var isRenaming: Bool {
+        if case .rename = playlists.naming { true } else { false }
+    }
+
+    private var isNaming: Binding<Bool> {
+        Binding { playlists.naming != nil } set: { if !$0 { playlists.naming = nil } }
+    }
+
+    private var isDeleting: Binding<Bool> {
+        Binding { playlists.deleting != nil } set: { if !$0 { playlists.deleting = nil } }
     }
 
     private var searchField: some View {

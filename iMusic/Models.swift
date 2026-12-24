@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where a song comes from. Zade is the main source; Jamendo and YouTube are backups.
-enum TrackSource: String, Hashable {
+nonisolated enum TrackSource: String, Hashable, Codable {
     case zade, jamendo, youtube
 
     var label: String {
@@ -14,7 +14,7 @@ enum TrackSource: String, Hashable {
 }
 
 /// One song as shown in the app, whatever service it came from.
-struct Track: Identifiable, Hashable {
+nonisolated struct Track: Identifiable, Hashable, Codable, Sendable {
     let id: String
     let title: String
     let artist: String

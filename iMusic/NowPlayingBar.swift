@@ -5,6 +5,7 @@ struct NowPlayingBar: View {
     @ObservedObject private var player = PlayerManager.shared
 
     @ObservedObject private var lyrics = LyricsScreen.shared
+    @AppStorage("showsQueue") private var showsQueue = false
 
     private var isIdle: Bool { player.nowPlaying.isEmpty }
 
@@ -54,6 +55,14 @@ struct NowPlayingBar: View {
                 .disabled(isIdle)
                 .help(lyrics.isOpen ? "Hide Lyrics" : "Show Lyrics")
                 .accessibilityLabel(lyrics.isOpen ? "Hide Lyrics" : "Show Lyrics")
+                Button { showsQueue.toggle() } label: {
+                    Image(systemName: "list.bullet").font(.system(size: 13))
+                        .foregroundStyle(showsQueue ? Color.musicAccent : .secondary)
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(showsQueue ? "Hide Up Next" : "Show Up Next")
+                .accessibilityLabel(showsQueue ? "Hide Up Next" : "Show Up Next")
                 Button { MiniPlayerController.shared.toggle() } label: {
                     Image(systemName: "pip").font(.system(size: 13)).foregroundStyle(.secondary)
                         .frame(width: 24, height: 24).contentShape(Rectangle())
