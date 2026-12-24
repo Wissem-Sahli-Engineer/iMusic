@@ -95,6 +95,19 @@ final class PlayerManager: ObservableObject {
             player.replaceCurrentItem(with: nil)
             youtube.load(videoID: track.audio)
             youtube.setVolume(volume)
+        } else if track.source == .deezer, DownloadManager.shared.localFile(for: track) == nil {
+            // Deezer only has 30-second previews: play the full song from Zade when it has it.
+            youtube.stop()
+            player.pause()
+            Task {
+                let full = await DeezerService.fullVersionURL(of: track)
+                // The person may have picked another song while this was looking.
+                guard currentTrack?.id == track.id else { return }
+                if full == nil { nowPlaying = "\(track.displayName) (Preview)" }
+                guard let url = URL(string: full ?? track.audio) else { return }
+                player.replaceCurrentItem(with: AVPlayerItem(url: url))
+                player.play()
+            }
         } else {
             youtube.stop()
             // Downloaded songs play from the saved file, so they work offline.

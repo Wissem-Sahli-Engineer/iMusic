@@ -2,11 +2,12 @@ import Foundation
 
 /// Where a song comes from. Zade is the main source; Jamendo and YouTube are backups.
 nonisolated enum TrackSource: String, Hashable, Codable {
-    case zade, jamendo, youtube
+    case zade, deezer, jamendo, youtube
 
     var label: String {
         switch self {
         case .zade: "Zade"
+        case .deezer: "Deezer"
         case .jamendo: "Jamendo"
         case .youtube: "YouTube"
         }

@@ -14,6 +14,7 @@ struct ContentView: View {
     @State private var zadeResults: [Track] = []
     @State private var youtubeResults: [Track] = []
     @State private var jamendoResults: [Track] = []
+    @State private var deezerResults: [Track] = []
     @State private var isSearching = false
     @State private var status = ""
     @StateObject private var player = PlayerManager.shared
@@ -157,10 +158,11 @@ struct ContentView: View {
                     GenreTiles { page = .genre($0) }
                 } else if isSearching {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 160)
-                } else if zadeResults.isEmpty && youtubeResults.isEmpty && jamendoResults.isEmpty {
+                } else if zadeResults.isEmpty && deezerResults.isEmpty && youtubeResults.isEmpty && jamendoResults.isEmpty {
                     Text("No songs found.").foregroundStyle(.secondary)
                 } else {
                     resultSection("Songs", zadeResults)
+                    resultSection("From Deezer", deezerResults)
                     resultSection("From YouTube", youtubeResults)
                     resultSection("From Jamendo", jamendoResults)
                 }
@@ -191,7 +193,7 @@ struct ContentView: View {
         }
     }
 
-    /// Zade is searched first. Only if it finds nothing are YouTube and Jamendo tried.
+    /// Zade and Deezer are searched first. Only if both find nothing are YouTube and Jamendo tried.
     func runSearch() async {
         let text = query.trimmingCharacters(in: .whitespaces)
         searchedFor = text
@@ -201,13 +203,22 @@ struct ContentView: View {
         zadeResults = []
         youtubeResults = []
         jamendoResults = []
+        deezerResults = []
 
         // Collect errors so they can be shown under the title.
         var errors: [String] = []
-        do { zadeResults = try await ZadeService.search(query: text) }
+        // Zade and Deezer are searched at the same time.
+        async let zade = ZadeService.search(query: text)
+        async let deezer = DeezerService.search(query: text)
+        do { zadeResults = try await zade }
         catch { errors.append("Zade failed: \(error.localizedDescription)") }
+        do {
+            // Leave out songs Zade already found, so nothing is listed twice.
+            let onZade = Set(zadeResults.map(Self.songKey))
+            deezerResults = try await deezer.filter { !onZade.contains(Self.songKey($0)) }
+        } catch { errors.append("Deezer failed: \(error.localizedDescription)") }
 
-        if zadeResults.isEmpty {
+        if zadeResults.isEmpty && deezerResults.isEmpty {
             async let youtube = YouTubeService.search(query: text)
             async let jamendo = JamendoService.search(query: text)
             do { youtubeResults = try await youtube }
@@ -217,5 +228,10 @@ struct ContentView: View {
         }
 
         status = errors.joined(separator: " | ")
+    }
+
+    /// Title and artist in lowercase, used to spot the same song from two services.
+    private static func songKey(_ track: Track) -> String {
+        "\(track.displayName.lowercased())|\(track.displayArtist.lowercased())"
     }
 }

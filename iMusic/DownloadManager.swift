@@ -12,6 +12,11 @@ final class DownloadManager: ObservableObject {
     static let shared = DownloadManager()
     private static let key = "downloadedSongs"
 
+    enum DownloadError: LocalizedError {
+        case onlyPreview
+        var errorDescription: String? { "Only a 30-second preview of this song is available" }
+    }
+
     enum State: Equatable {
         case downloading
         case finished(URL)
@@ -53,11 +58,19 @@ final class DownloadManager: ObservableObject {
     // MARK: Actions
 
     func download(_ track: Track) {
-        guard Self.canDownload(track), state(of: track) == nil || isFailed(track),
-              let url = URL(string: track.audio) else { return }
+        guard Self.canDownload(track), state(of: track) == nil || isFailed(track) else { return }
         active[track.id] = .downloading
         Task {
             do {
+                // Deezer only has 30-second previews, so download the full song from Zade.
+                var link = track.audio
+                if track.source == .deezer {
+                    guard let full = await DeezerService.fullVersionURL(of: track) else {
+                        throw DownloadError.onlyPreview
+                    }
+                    link = full
+                }
+                guard let url = URL(string: link) else { throw URLError(.badURL) }
                 let (tempFile, response) = try await URLSession.shared.download(from: url)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     throw URLError(.badServerResponse)
