@@ -1,0 +1,171 @@
+import SwiftUI
+
+extension Color {
+    static let musicAccent = Color(red: 0.98, green: 0.18, blue: 0.33)
+}
+
+/// Rounded cover art with a neutral placeholder.
+struct Artwork: View {
+    let urlString: String?
+    var cornerRadius: CGFloat = 8
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                AsyncImage(url: urlString.flatMap(URL.init(string:))) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Rectangle().fill(.quaternary)
+                            .overlay { Image(systemName: "music.note").foregroundStyle(.secondary) }
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.08))
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// Animated bars shown on the song that is playing.
+struct PlayingIndicator: View {
+    let isPlaying: Bool
+
+    var body: some View {
+        Image(systemName: "waveform")
+            .symbolEffect(.variableColor.iterative, isActive: isPlaying)
+            .accessibilityLabel(isPlaying ? "Playing" : "Paused")
+    }
+}
+
+/// Square cover with title and artist, used on Home.
+struct TrackCard: View {
+    let track: JamendoTrack
+    let tracks: [JamendoTrack]
+    @ObservedObject private var player = PlayerManager.shared
+    @State private var hovering = false
+
+    private var isCurrent: Bool { player.currentTrack?.id == track.id }
+
+    var body: some View {
+        Button {
+            if isCurrent { player.togglePlayPause() } else { player.play(track, in: tracks) }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Artwork(urlString: track.image, cornerRadius: 10)
+                    .overlay(alignment: .bottomLeading) {
+                        if hovering || isCurrent {
+                            Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 34)
+                                .background(.black.opacity(0.55), in: Circle())
+                                .padding(10)
+                        }
+                    }
+                    .shadow(color: .black.opacity(hovering ? 0.25 : 0.12), radius: hovering ? 10 : 5, y: 3)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(track.displayName)
+                        .foregroundStyle(isCurrent ? Color.musicAccent : .primary)
+                    Text(track.displayArtist).foregroundStyle(.secondary)
+                }
+                .font(.system(size: 13))
+                .lineLimit(1)
+            }
+            .frame(width: 168)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
+        .help("\(track.displayName) – \(track.displayArtist)")
+        .accessibilityLabel("\(track.displayName), \(track.displayArtist)")
+    }
+}
+
+/// Song list with striped rows.
+struct SongList: View {
+    let tracks: [JamendoTrack]
+
+    var body: some View {
+        LazyVStack(spacing: 0) {
+            ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                SongRow(track: track, tracks: tracks, striped: index.isMultiple(of: 2))
+            }
+        }
+    }
+}
+
+struct SongRow: View {
+    let track: JamendoTrack
+    let tracks: [JamendoTrack]
+    let striped: Bool
+    @ObservedObject private var player = PlayerManager.shared
+    @State private var hovering = false
+
+    private var isCurrent: Bool { player.currentTrack?.id == track.id }
+
+    private func activate() {
+        if isCurrent { player.togglePlayPause() } else { player.play(track, in: tracks) }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: activate) {
+                Artwork(urlString: track.image, cornerRadius: 5)
+                    .frame(width: 40, height: 40)
+                    .overlay {
+                        if hovering || isCurrent {
+                            RoundedRectangle(cornerRadius: 5, style: .continuous).fill(.black.opacity(0.45))
+                            Group {
+                                if hovering {
+                                    Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill")
+                                } else {
+                                    PlayingIndicator(isPlaying: player.isPlaying)
+                                }
+                            }
+                            .foregroundStyle(.white)
+                        }
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isCurrent && player.isPlaying ? "Pause \(track.displayName)" : "Play \(track.displayName)")
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track.displayName).foregroundStyle(isCurrent ? Color.musicAccent : .primary)
+                Text(track.displayArtist).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(track.displayAlbum)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(track.duration.map { formatTime(Double($0)) } ?? "")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 48, alignment: .trailing)
+        }
+        .font(.system(size: 13))
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(.primary.opacity(hovering ? 0.09 : striped ? 0.04 : 0))
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2, perform: activate)
+        .onHover { hovering = $0 }
+    }
+}
+
+func formatTime(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+    let total = Int(seconds)
+    return String(format: "%d:%02d", total / 60, total % 60)
+}
