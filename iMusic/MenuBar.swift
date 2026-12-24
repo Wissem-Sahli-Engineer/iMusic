@@ -55,6 +55,7 @@ struct MenuBarMenu: View {
             .disabled(!player.hasNext)
         Button("Previous") { player.previous() }
             .disabled(player.nowPlaying.isEmpty)
+        Menu("Sleep Timer") { SleepTimerMenu() }
         Divider()
         Button("Mini Player") { MiniPlayerController.shared.toggle() }
         Button("Open iMusic") {

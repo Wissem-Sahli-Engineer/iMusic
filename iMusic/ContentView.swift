@@ -13,6 +13,7 @@ struct ContentView: View {
     @State private var searchedFor = ""
 
     @State private var query = ""
+    @FocusState private var isSearchFocused: Bool
     @State private var myResults: [Track] = []
     @State private var zadeResults: [Track] = []
     @State private var youtubeResults: [Track] = []
@@ -80,6 +81,7 @@ struct ContentView: View {
             .animation(.easeInOut(duration: 0.3), value: lyrics.isOpen)
             .onChange(of: page) {
                 lyrics.isOpen = false
+                isSearchFocused = false
                 if case .detail = page {} else { trail = [] }
             }
             .onReceive(Navigator.shared.opened) { destination in
@@ -117,6 +119,7 @@ struct ContentView: View {
         .onAppear {
             MiniPlayerController.shared.openMainWindow = { openWindow(id: "main") }
             MiniPlayerController.shared.start()
+            DispatchQueue.main.async { isSearchFocused = false }
         }
     }
 
@@ -147,6 +150,8 @@ struct ContentView: View {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Search songs", text: $query)
                 .textFieldStyle(.plain)
+                .focused($isSearchFocused)
+                .onReceive(Shortcuts.search) { isSearchFocused = true }
                 .onSubmit(submitSearch)
             if !query.isEmpty {
                 Button(action: submitSearch) {
@@ -168,6 +173,7 @@ struct ContentView: View {
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         page = .search
         lyrics.isOpen = false
+        isSearchFocused = false // so the space bar plays and pauses again
         Task { await runSearch() }
     }
 

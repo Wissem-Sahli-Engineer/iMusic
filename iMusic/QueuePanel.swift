@@ -53,6 +53,7 @@ struct QueuePanel: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(Color.musicAccent)
                 }
+                SleepTimerButton()
                 RepeatButton()
             }
             .padding(.horizontal, 16)

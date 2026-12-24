@@ -12,7 +12,8 @@ final class PlaybackProgress: ObservableObject {
 final class PlayerManager: ObservableObject {
     static let shared = PlayerManager()
 
-    private let player = AVPlayer()
+    /// Replaced by a new one at each crossfade, while the old one fades out.
+    private var player = AVPlayer()
     /// Used instead of AVPlayer for YouTube songs.
     let youtube = YouTubePlayer()
     private var cancellables: Set<AnyCancellable> = []
@@ -27,7 +28,7 @@ final class PlayerManager: ObservableObject {
     @Published private(set) var queue: [Track] = []
     @Published var volume: Double = 1 {
         didSet {
-            player.volume = Float(volume)
+            if outgoing == nil { player.volume = Float(volume) } // otherwise the fade sets it
             youtube.setVolume(volume)
         }
     }
@@ -37,16 +38,19 @@ final class PlayerManager: ObservableObject {
         didSet { UserDefaults.standard.set(repeatMode.rawValue, forKey: "repeatMode") }
     }
 
+    /// Seconds that one song overlaps the next; 0 is off.
+    @Published var crossfade = UserDefaults.standard.integer(forKey: "crossfade") {
+        didSet { UserDefaults.standard.set(crossfade, forKey: "crossfade") }
+    }
+    /// The song that is fading out.
+    private var outgoing: AVPlayer?
+    private var fadeTimer: Timer?
+    private var statusObserver: AnyCancellable?
+
     private var isYouTube: Bool { currentTrack?.source == .youtube }
 
     private init() {
-        player.publisher(for: \.timeControlStatus)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] status in
-                guard let self, !self.isYouTube else { return }
-                self.isPlaying = status != .paused
-            }
-            .store(in: &cancellables)
+        observePlayer()
 
         NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)
             .receive(on: DispatchQueue.main)
@@ -56,18 +60,6 @@ final class PlayerManager: ObservableObject {
                 self.songEnded()
             }
             .store(in: &cancellables)
-
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main
-        ) { [weak self] time in
-            MainActor.assumeIsolated {
-                guard let self, !self.isYouTube else { return }
-                self.progress.currentTime = time.seconds.isFinite ? time.seconds : 0
-                if let length = self.player.currentItem?.duration.seconds, length.isFinite {
-                    self.progress.duration = length
-                }
-            }
-        }
 
         youtube.onUpdate = { [weak self] time, duration, playing in
             guard let self, self.isYouTube else { return }
@@ -81,10 +73,92 @@ final class PlayerManager: ObservableObject {
         }
     }
 
+    /// Follows the state and position of the current player.
+    private func observePlayer() {
+        let player = player
+        statusObserver = player.publisher(for: \.timeControlStatus)
+            .dropFirst() // the state before anything has happened
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in
+                guard let self, !self.isYouTube else { return }
+                self.isPlaying = status != .paused
+            }
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main
+        ) { [weak self, weak player] time in
+            MainActor.assumeIsolated {
+                guard let self, player === self.player, !self.isYouTube else { return }
+                self.progress.currentTime = time.seconds.isFinite ? time.seconds : 0
+                if let length = self.player.currentItem?.duration.seconds, length.isFinite {
+                    self.progress.duration = length
+                    self.crossfadeIfDue(at: time.seconds, of: length)
+                }
+            }
+        }
+    }
+
+    // MARK: Crossfade
+
+    private func crossfadeIfDue(at time: Double, of length: Double) {
+        let overlap = Double(crossfade)
+        guard overlap > 0, length > overlap * 2, time >= length - overlap, isPlaying, outgoing == nil,
+              repeatMode != .one, SleepTimer.shared.mode != .endOfSong,
+              let index, hasNext, queue[(index + 1) % queue.count].source != .youtube else { return }
+        let old = player
+        if let timeObserver { old.removeTimeObserver(timeObserver) }
+        player = AVPlayer()
+        player.volume = 0
+        observePlayer()
+        next()
+
+        outgoing = old
+        let start = Date()
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let outgoing = self.outgoing else { return }
+                // The new song fades in as it plays, so slow loading does not cut its start.
+                let out = min(Date().timeIntervalSince(start) / overlap, 1)
+                let into = min(max(self.player.currentTime().seconds, 0) / overlap, 1)
+                outgoing.volume = Float(self.volume * cos(out * .pi / 2))
+                self.player.volume = Float(self.volume * sin((into.isFinite ? into : 0) * .pi / 2))
+                if out == 1, into == 1 { self.endCrossfade() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        fadeTimer = timer
+    }
+
+    /// Finishes a crossfade at once, for example when another song is picked.
+    private func endCrossfade() {
+        guard outgoing != nil else { return }
+        fadeTimer?.invalidate()
+        fadeTimer = nil
+        outgoing?.pause()
+        outgoing = nil
+        player.volume = Float(volume)
+    }
+
+    /// Used by the sleep timer.
+    func fadeOutAndPause() {
+        endCrossfade()
+        Task {
+            for step in 1...20 where isPlaying {
+                let level = volume * (1 - Double(step) / 20)
+                player.volume = Float(level)
+                youtube.setVolume(level)
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            pause()
+            player.volume = Float(volume)
+            youtube.setVolume(volume)
+        }
+    }
+
     // MARK: Playing
 
     /// Plays a track and remembers the list it came from for previous / next.
     func play(_ track: Track, in tracks: [Track]) {
+        endCrossfade()
         currentTrack = track
         queue = tracks
         progress.currentTime = 0
@@ -117,7 +191,10 @@ final class PlayerManager: ObservableObject {
         }
     }
 
-    func pause() { isYouTube ? youtube.pause() : player.pause() }
+    func pause() {
+        endCrossfade()
+        isYouTube ? youtube.pause() : player.pause()
+    }
     func resume() { isYouTube ? youtube.play() : player.play() }
 
     func togglePlayPause() {
@@ -132,6 +209,7 @@ final class PlayerManager: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        endCrossfade()
         progress.currentTime = seconds
         if isYouTube {
             youtube.seek(to: seconds)
@@ -155,7 +233,10 @@ final class PlayerManager: ObservableObject {
     }
 
     private func songEnded() {
-        if repeatMode == .one {
+        if SleepTimer.shared.mode == .endOfSong {
+            SleepTimer.shared.cancel()
+            pause()
+        } else if repeatMode == .one {
             seek(to: 0)
             resume()
         } else if hasNext {
