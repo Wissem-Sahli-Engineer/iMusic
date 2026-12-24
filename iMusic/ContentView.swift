@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     private enum Page: Hashable {
-        case search, home, liked, genre(Genre)
+        case search, home, liked, downloads, genre(Genre)
     }
 
     @Environment(\.openWindow) private var openWindow
@@ -25,6 +25,7 @@ struct ContentView: View {
                 Label("Home", systemImage: "house").tag(Page.home)
                 Section("Library") {
                     Label("Liked Songs", systemImage: "heart").tag(Page.liked)
+                    Label("Downloads", systemImage: "arrow.down.circle").tag(Page.downloads)
                 }
                 Section("Genres") {
                     ForEach(Genre.all) { genre in
@@ -40,6 +41,7 @@ struct ContentView: View {
                 case .search: searchPage
                 case .home: HomePage(catalog: catalog) { page = .genre($0) }
                 case .liked: LikedSongsPage()
+                case .downloads: DownloadsPage()
                 case .genre(let genre): GenrePage(genre: genre, catalog: catalog).id(genre)
                 }
             }

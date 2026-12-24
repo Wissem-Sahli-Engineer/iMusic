@@ -92,7 +92,8 @@ final class PlayerManager: ObservableObject {
             youtube.setVolume(volume)
         } else {
             youtube.stop()
-            guard let url = URL(string: track.audio) else { return }
+            // Downloaded songs play from the saved file, so they work offline.
+            guard let url = DownloadManager.shared.localFile(for: track) ?? URL(string: track.audio) else { return }
             player.replaceCurrentItem(with: AVPlayerItem(url: url))
             player.play()
         }

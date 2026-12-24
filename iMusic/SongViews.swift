@@ -177,11 +177,12 @@ struct SongRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             if DownloadManager.canDownload(track) {
-                if case .finished = downloads.states[track.id] {
+                if case .finished = downloads.state(of: track) {
                     Button("Show in Finder") { downloads.reveal(track) }
+                    Button("Remove Download", role: .destructive) { downloads.remove(track) }
                 } else {
                     Button("Download") { downloads.download(track) }
-                        .disabled(downloads.states[track.id] == .downloading)
+                        .disabled(downloads.state(of: track) == .downloading)
                 }
             }
         }
@@ -196,7 +197,7 @@ struct DownloadButton: View {
 
     var body: some View {
         Group {
-            switch downloads.states[track.id] {
+            switch downloads.state(of: track) {
             case .downloading:
                 ProgressView().controlSize(.mini)
                     .accessibilityLabel("Downloading \(track.displayName)")
