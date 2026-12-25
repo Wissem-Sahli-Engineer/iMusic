@@ -5,7 +5,8 @@ import CryptoKit
 import UniformTypeIdentifiers
 
 /// Music files the person added from their Mac. The app keeps its own copy, so
-/// they play offline and keep working if the original is moved.
+/// they play offline and keep working if the original is moved. On the same disk
+/// the copy shares storage with the original; see MusicSpace.
 final class MyMusic: ObservableObject {
     static let shared = MyMusic()
 

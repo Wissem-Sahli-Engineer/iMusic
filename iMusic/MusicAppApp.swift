@@ -25,6 +25,8 @@ struct MusicAppApp: App {
             }
         }
 
+        Settings { SettingsView().tint(.musicAccent) }
+
         MenuBarExtra {
             MenuBarMenu()
         } label: {
