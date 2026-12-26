@@ -21,6 +21,9 @@ version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.pli
 mkdir -p build "$work/dmg"
 ditto "$app" "$work/dmg/iMusic.app"
 ln -s /Applications "$work/dmg/Applications"
+# How the window looks in Finder: its size, big icons and the arrow behind them.
+cp scripts/dmg/background.tiff "$work/dmg/.background.tiff"
+cp scripts/dmg/window.DS_Store "$work/dmg/.DS_Store"
 hdiutil create -quiet -ov -volname iMusic -srcfolder "$work/dmg" -format UDZO "build/iMusic-$version.dmg"
 echo "Made build/iMusic-$version.dmg"
 
