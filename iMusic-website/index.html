@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>iMusic</title>
+<meta name="claude:search" content="Website for iMusic, a free music player for Mac. A simple black and white landing page: a giant note, the real app window, big lyrics, dark and light mode, app colors, playlists and YouTube search, with Download and GitHub buttons. Animated scrolling product page, promo site.">
+<meta name="description" content="iMusic is a free music player for Mac, with lyrics that follow the song, playlists, dark and light mode and YouTube search.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-120 -100 640 640'%3E%3Crect x='-120' y='-100' width='640' height='640' rx='150' fill='%23fff'/%3E%3Cpath d='M110 62 328 24V314H310V82L128 114V352H110Z'/%3E%3Cellipse cx='78' cy='354' rx='52' ry='40' transform='rotate(-20 78 354)'/%3E%3Cellipse cx='278' cy='316' rx='52' ry='40' transform='rotate(-20 278 316)'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/anybody.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#app">Skip to the app</a>
+
+<header id="nav">
+  <a href="#top" aria-label="iMusic, back to top"><svg class="glyph" aria-hidden="true"><use href="#note"/></svg><b>iMusic</b></a>
+  <nav aria-label="Page"><a href="#app">App</a><a href="#lyrics">Lyrics</a><a href="#look">Look</a><a href="#find">Search</a></nav>
+  <a class="btn get" data-to="download">Download</a>
+</header>
+
+<main>
+<section id="top" class="hero">
+  <div class="pin">
+    <div class="paper">
+      <svg id="big" viewBox="0 0 400 420" role="img" aria-label="The iMusic icon, a black musical note"><use href="#note"/></svg>
+      <p class="say">A free music player for your Mac. It finds songs by independent artists, plays the files you already own, and puts the words on screen.</p>
+      <div class="do"><a class="btn" data-to="download">Download</a><a class="btn line" data-to="github">GitHub</a></div>
+      <h1 id="word" aria-label="iMusic"><span aria-hidden="true">i</span><span aria-hidden="true">M</span><span aria-hidden="true">u</span><span aria-hidden="true">s</span><span aria-hidden="true">i</span><span aria-hidden="true">c</span></h1>
+    </div>
+    <div class="ink"><p>Find it.<br>Play it.</p></div>
+  </div>
+</section>
+
+<section id="app" data-nav="light">
+  <img id="win" src="app.jpg" width="2360" height="1520" alt="The iMusic window on a Mac, with rows of albums on the Home page and the player bar below">
+</section>
+
+<section id="lyrics" data-nav="light">
+  <div class="pin"><h2 class="sr">Lyrics that follow the song</h2><div id="lines"></div></div>
+</section>
+
+<section id="look">
+  <div class="pin">
+    <div class="lay dark"><h2>Dark.</h2></div>
+    <div class="lay light"><h2>Light.</h2></div>
+    <div class="lay color"><h2>Color.</h2><div id="dots" role="group" aria-label="App color"></div></div>
+  </div>
+</section>
+
+<section id="lists">
+  <div class="pin"><h2>Playlists.</h2><ol id="bars"></ol></div>
+</section>
+
+<section id="find" data-nav="light">
+  <div class="pin">
+    <h2 class="sr">Search your library, then YouTube</h2>
+    <div class="field" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.4l4.7 4.7 1.4-1.4-4.7-4.7A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/></svg><span id="typed"></span><i></i></div>
+    <p class="r"><span>Not in your library?</span><span>Found on YouTube.</span></p>
+  </div>
+</section>
+
+<section class="end" id="get">
+  <div class="pin">
+    <div class="desk">
+      <h2>iMusic for Mac.</h2>
+      <div class="two"><a class="btn" data-to="download">Download</a><a class="btn line" data-to="github">GitHub</a></div>
+      <div class="me"><svg viewBox="0 0 400 420" aria-hidden="true"><use href="#note"/></svg></div>
+      <footer><span>Not made by Apple.</span><a href="#top">Back to top</a></footer>
+    </div>
+    <div class="sheet" aria-hidden="true"><svg viewBox="0 0 400 420"><use href="#note"/></svg></div>
+  </div>
+</section>
+</main>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="note" viewBox="0 0 400 420"><path d="M110 62 328 24V314H310V82L128 114V352H110Z"/><ellipse cx="78" cy="354" rx="52" ry="40" transform="rotate(-20 78 354)"/><ellipse cx="278" cy="316" rx="52" ry="40" transform="rotate(-20 278 316)"/></symbol></svg>
+<script src="main.js"></script>
+</body>
+</html>

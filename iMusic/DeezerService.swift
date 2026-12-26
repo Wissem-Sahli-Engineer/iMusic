@@ -48,6 +48,34 @@ enum DeezerService {
         return true
     }
 
+    // MARK: Identifying YouTube downloads
+
+    /// The real song behind a YouTube upload, for its title, artist, album and cover.
+    /// Needs the same title and artist, the same version (a live or remix upload only
+    /// matches a live or remix song) and a length within 20 seconds, since videos often
+    /// have intros. Among close lengths, Deezer's own ranking wins, which favours the
+    /// original album over compilations. Nil when nothing fits.
+    static func identify(artist: String, title: String, youtubeTitle: String, duration: Int) async -> Track? {
+        guard !artist.isEmpty, !title.isEmpty,
+              let results = try? await search(query: "\(artist) \(title)", limit: 15) else { return nil }
+        let wantedTitle = baseTitle(title), wantedArtist = artist.lowercased()
+        let upload = youtubeTitle.lowercased()
+        let versions = ["remix", "live", "acoustic", "instrumental", "cover", "slowed", "reverb", "sped", "edit"]
+        let fits = results.enumerated().filter { _, song in
+            let theirs = song.displayArtist.lowercased(), name = song.displayName.lowercased()
+            guard baseTitle(song.displayName) == wantedTitle,
+                  theirs.contains(wantedArtist) || wantedArtist.contains(theirs),
+                  versions.allSatisfy({ name.contains($0) == upload.contains($0) }) else { return false }
+            return abs((song.duration ?? duration) - duration) <= 20
+        }
+        // Lengths in 5-second steps first, then Deezer's order.
+        return fits.min { a, b in
+            let stepA = abs((a.element.duration ?? duration) - duration) / 5
+            let stepB = abs((b.element.duration ?? duration) - duration) / 5
+            return stepA != stepB ? stepA < stepB : a.offset < b.offset
+        }?.element
+    }
+
     /// "Believer (Live/Acoustic)" → "believer"
     private static func baseTitle(_ title: String) -> String {
         let cut = title.firstIndex { $0 == "(" || $0 == "[" } ?? title.endIndex

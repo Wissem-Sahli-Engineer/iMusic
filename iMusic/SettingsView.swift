@@ -43,13 +43,169 @@ nonisolated struct MusicSpace: Equatable, Sendable {
     }
 }
 
-/// The Settings window, opened with Command-comma.
+/// Settings, shown inside the main window: from the sidebar's Settings button or Command-comma.
 struct SettingsView: View {
-    @ObservedObject private var music = MyMusic.shared
-    @State private var space: MusicSpace?
+    private enum Pane: String, CaseIterable, Identifiable {
+        case general = "General", downloads = "Downloads", storage = "Storage"
+        var id: Self { self }
+    }
+
+    @State private var pane = Pane.general
+
+    var body: some View {
+        // A centred column, like System Settings.
+        VStack(spacing: 14) {
+            Text("Settings")
+                .font(.system(size: 32, weight: .bold))
+            Picker("Section", selection: $pane) {
+                ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 360)
+
+            Group {
+                switch pane {
+                case .general: GeneralSettings()
+                case .downloads: DownloadSettings()
+                case .storage: StorageSettings()
+                }
+            }
+        }
+        .frame(maxWidth: 640)
+        .padding(.top, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// Appearance, app colour and window size.
+private struct GeneralSettings: View {
+    @ObservedObject private var settings = AppSettings.shared
 
     var body: some View {
         Form {
+            Section {
+                Picker("Appearance", selection: $settings.appearance) {
+                    ForEach(Appearance.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                footnote("Automatic follows your Mac: light during the day, dark at night if your Mac is set that way.")
+            }
+
+            Section {
+                Toggle("Classic Covers", isOn: $settings.classicCovers)
+            } footer: {
+                footnote("Draws the covers of genres, Liked Songs, My Music, Downloads and icon playlists in black on white, like the iMusic icon. Each keeps its own picture. Song and album artwork stays in colour.")
+            }
+
+            Section {
+                LabeledContent("App Color") {
+                    HStack(spacing: 7) {
+                        ForEach(AccentChoice.allCases) { choice in
+                            ColorSwatch(choice: choice, isSelected: settings.accent == choice) {
+                                settings.accent = choice
+                            }
+                        }
+                    }
+                }
+            } footer: {
+                footnote("Used for buttons, the song that is playing, hearts and other highlights. Now: \(settings.accent.name).")
+            }
+
+            Section {
+                Picker("Window Size", selection: $settings.windowSize) {
+                    ForEach(WindowSize.allCases) { Text($0.name).tag($0) }
+                }
+                .onChange(of: settings.windowSize) { settings.applyWindowSize() }
+            } footer: {
+                footnote(settings.windowSize.explanation + " You can still drag the window's edges to any size.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// A coloured circle like the accent colours in System Settings.
+private struct ColorSwatch: View {
+    let choice: AccentChoice
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Circle()
+                .fill(choice.color.gradient)
+                .frame(width: 18, height: 18)
+                .overlay { Circle().strokeBorder(.black.opacity(0.15)) }
+                .overlay {
+                    if isSelected { Circle().fill(.white).frame(width: 6, height: 6) }
+                }
+                .padding(3)
+                .overlay { if isSelected { Circle().strokeBorder(choice.color, lineWidth: 2) } }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(choice.name)
+        .accessibilityLabel(choice.name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Download quality, each option with what it means for sound and space.
+private struct DownloadSettings: View {
+    @ObservedObject private var settings = AppSettings.shared
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(AudioQuality.allCases) { quality in
+                    Button { settings.quality = quality } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: settings.quality == quality ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 16))
+                                .foregroundStyle(settings.quality == quality ? settings.accent.color : .secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(quality.name).font(.system(size: 13, weight: .medium))
+                                Text(quality.explanation).font(.callout).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(settings.quality == quality ? .isSelected : [])
+                }
+            } header: {
+                Text("Download Quality")
+            } footer: {
+                footnote("Applies to new downloads from Zade, Deezer and YouTube. Songs you already downloaded keep their quality. Jamendo songs always download at their one available quality. Streaming always uses the best quality.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// How much space music takes on this Mac.
+private struct StorageSettings: View {
+    @ObservedObject private var music = MyMusic.shared
+    @ObservedObject private var downloads = DownloadManager.shared
+    @State private var space: MusicSpace?
+    @State private var downloadedBytes: Int64?
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Songs", value: downloads.tracks.count.formatted())
+                LabeledContent("Space used", value: size(downloadedBytes))
+                Button("Show in Finder") { downloads.openFolder() }
+            } header: {
+                Text("Downloads")
+            } footer: {
+                footnote("All downloads are saved in Downloads › iMusic. Lower the download quality to fit more songs.")
+            }
+
             Section {
                 LabeledContent("Songs", value: music.songs.count.formatted())
                 LabeledContent("Size of songs", value: size(space?.total))
@@ -58,15 +214,12 @@ struct SettingsView: View {
                 Text("My Music")
             } footer: {
                 if let space, space.total > 0 {
-                    Text(space.explanation).font(.callout).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    footnote(space.explanation)
                 }
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
-        .fixedSize(horizontal: false, vertical: true)
-        .task(id: music.songs.count) { await update() }
+        .task(id: "\(music.songs.count)-\(downloads.tracks.count)") { await update() }
         // Deleting an original in Finder changes how much is shared.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await update() }
@@ -78,7 +231,12 @@ struct SettingsView: View {
     }
 
     private func update() async {
-        let files = music.tracks.compactMap(MyMusic.file)
-        space = await MusicSpace.measure(files)
+        space = await MusicSpace.measure(music.tracks.compactMap(MyMusic.file))
+        downloadedBytes = await MusicSpace.measure(downloads.tracks.compactMap(downloads.localFile)).total
     }
+}
+
+private func footnote(_ text: String) -> some View {
+    Text(text).font(.callout).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
 }

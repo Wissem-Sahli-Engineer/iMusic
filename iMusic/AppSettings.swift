@@ -10,6 +10,10 @@ final class AppSettings: ObservableObject {
     @Published var appearance: Appearance {
         didSet { defaults.set(appearance.rawValue, forKey: "appearance"); applyAppearance() }
     }
+    /// Draws collection covers in black on white, like the app icon.
+    @Published var classicCovers: Bool {
+        didSet { defaults.set(classicCovers, forKey: "classicCovers") }
+    }
     @Published var accent: AccentChoice {
         didSet { defaults.set(accent.rawValue, forKey: "accentColor") }
     }
@@ -22,6 +26,7 @@ final class AppSettings: ObservableObject {
 
     private init() {
         appearance = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
+        classicCovers = defaults.bool(forKey: "classicCovers")
         accent = AccentChoice(rawValue: defaults.string(forKey: "accentColor") ?? "") ?? .pink
         quality = AudioQuality(rawValue: defaults.integer(forKey: "downloadQuality")) ?? .high
         windowSize = WindowSize(rawValue: defaults.string(forKey: "windowSize") ?? "") ?? .standard
@@ -115,7 +120,7 @@ enum AudioQuality: Int, CaseIterable, Identifiable {
         switch self {
         case .high: "320 kbps. The best sound, for good headphones or speakers. About 9 MB for a 4-minute song."
         case .balanced: "160 kbps. Sounds great on most headphones and uses half the space. About 5 MB per song."
-        case .spaceSaver: "96 kbps. Fine for a phone speaker or podcasts-style listening, and fits the most songs. About 3 MB per song."
+        case .spaceSaver: "96 kbps. Fine for laptop speakers and casual listening, and fits the most songs. About 3 MB per song."
         }
     }
 

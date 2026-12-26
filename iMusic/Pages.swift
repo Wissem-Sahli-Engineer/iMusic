@@ -103,19 +103,48 @@ struct CollectionHeader: View {
     let tracks: [Track]
     /// Song covers to show instead of drawn artwork.
     var covers: [String] = []
+    /// A photo chosen for a playlist; shown instead of everything else.
+    var photo: URL? = nil
+    /// When set, the cover can be clicked to change it.
+    var onEdit: (() -> Void)? = nil
+    @State private var hoveringCover = false
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 24) {
             Group {
-                if covers.isEmpty {
+                if let photo, let image = NSImage(contentsOf: photo) {
+                    Image(nsImage: image).resizable().scaledToFill()
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                } else if covers.isEmpty {
                     CollectionCover(title: title, icon: icon, fallback: gradient)
                 } else {
                     MosaicCover(covers: covers)
                 }
             }
                 .frame(width: 190, height: 190)
+                .overlay {
+                    if let onEdit {
+                        Button(action: onEdit) {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(.black.opacity(hoveringCover ? 0.4 : 0))
+                                .overlay {
+                                    if hoveringCover {
+                                        Label("Edit", systemImage: "pencil")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { hoveringCover = $0 }
+                        .animation(.easeOut(duration: 0.15), value: hoveringCover)
+                        .help("Change the icon or photo")
+                        .accessibilityLabel("Edit cover")
+                    }
+                }
                 .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
-                .accessibilityHidden(true) // the title is right beside it
+                .accessibilityHidden(onEdit == nil) // the title is right beside it
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.system(size: 32, weight: .bold))
                 Text(subtitle).foregroundStyle(.secondary)

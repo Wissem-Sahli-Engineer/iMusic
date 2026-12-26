@@ -1,7 +1,8 @@
 import SwiftUI
 
 extension Color {
-    static let musicAccent = Color(red: 0.98, green: 0.18, blue: 0.33)
+    /// The app colour chosen in Settings.
+    static var musicAccent: Color { AppSettings.shared.accent.color }
 }
 
 /// Rounded cover art with a neutral placeholder.
@@ -198,6 +199,12 @@ struct SongRow: View {
             } else if DownloadManager.canDownload(track) {
                 if case .finished = downloads.state(of: track) {
                     Button("Show in Finder") { downloads.reveal(track) }
+                    if track.source == .youtube {
+                        // For YouTube songs saved before details and lyrics were looked up.
+                        Button("Find Song Details & Lyrics") {
+                            Task { await downloads.identifyYouTubeDownload(track, youtubeTitle: "\(track.artist) - \(track.title)") }
+                        }
+                    }
                     Button("Remove Download", role: .destructive) { downloads.remove(track) }
                 } else {
                     Button("Download") { downloads.download(track) }

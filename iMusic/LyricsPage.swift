@@ -109,7 +109,9 @@ struct FullLyrics: View {
                 .scrollIndicators(.never)
                 .id(track.id)
             case .instrumental: message("This song is instrumental", "pianokeys")
-            case .notFound: message("No lyrics found for this song", "quote.bubble")
+            case .notFound:
+                message(track.source == .youtube ? "No lyrics found for this YouTube version" : "No lyrics found for this song",
+                        "quote.bubble")
             case .failed:
                 VStack(spacing: 12) {
                     message("Couldn’t load the lyrics", "wifi.exclamationmark")

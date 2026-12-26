@@ -39,8 +39,17 @@ final class LyricsStore: ObservableObject {
         }
         states[track.id] = .loading
         var parts = URLComponents(string: "https://lrclib.net/api/search")!
-        parts.queryItems = [URLQueryItem(name: "track_name", value: Self.searchTitle(track)),
-                            URLQueryItem(name: "artist_name", value: track.displayArtist)]
+        if track.source == .youtube {
+            // YouTube titles carry extras like "(Official Video)"; search with a cleaned title.
+            let cleaned = Self.youtubeQuery(track)
+            parts.queryItems = [URLQueryItem(name: "track_name", value: cleaned.track)]
+            if !cleaned.artist.isEmpty {
+                parts.queryItems?.append(URLQueryItem(name: "artist_name", value: cleaned.artist))
+            }
+        } else {
+            parts.queryItems = [URLQueryItem(name: "track_name", value: Self.searchTitle(track)),
+                                URLQueryItem(name: "artist_name", value: track.displayArtist)]
+        }
         // Unstructured, so that closing the lyrics does not cancel the request.
         let url = parts.url!
         let result = await Task { try await URLSession.shared.data(from: url) }.result
@@ -50,7 +59,8 @@ final class LyricsStore: ObservableObject {
             states[track.id] = .failed
             return
         }
-        states[track.id] = Self.best(matches, for: track)
+        states[track.id] = track.source == .youtube ? Self.bestForYouTube(matches, for: track)
+                                                    : Self.best(matches, for: track)
 
         // Songs downloaded before lyrics were saved get them now.
         if DownloadManager.shared.localFile(for: track) != nil, let text = savableText(of: track) {
@@ -59,6 +69,9 @@ final class LyricsStore: ObservableObject {
     }
 
     // MARK: Saving with downloads
+
+    /// Drops a song's lyrics so the next load looks them up again, e.g. after its details changed.
+    func forget(_ track: Track) { states[track.id] = nil }
 
     /// Fetches the lyrics if needed and returns them ready to save:
     /// timed lyrics as LRC ("[01:23.45] words"), otherwise plain text.
@@ -120,6 +133,88 @@ final class LyricsStore: ObservableObject {
         return same.contains { $0.instrumental == true } ? .instrumental : .notFound
     }
 
+    // MARK: YouTube
+
+    /// Words that describe the upload rather than the song, removed from the end of a title.
+    private static let youtubeSuffixes = ["Official Music Video", "Official Audio", "Official Video",
+                                          "Lyric Video", "Lyrics", "Audio", "HD", "HQ"]
+
+    /// "Imagine Dragons - Believer (Official Music Video)" → artist "Imagine Dragons", track "Believer".
+    /// Removes everything in () or [], then words like "Official Audio" at the end.
+    /// Without " - " the whole title is the track and the artist is left empty.
+    static func cleanYouTubeTitle(_ title: String) -> (artist: String, track: String) {
+        var text = title.replacing(/\([^)]*\)|\[[^\]]*\]/, with: " ")
+        // After " | " usually comes a translation or channel info: "HOUMANI | حــومــانـي".
+        if let bar = text.range(of: " | ") { text = String(text[..<bar.lowerBound]) }
+        var trimmed = true
+        while trimmed {
+            trimmed = false
+            text = text.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "-|•–—:")))
+            for suffix in youtubeSuffixes {
+                let lower = text.lowercased(), word = suffix.lowercased()
+                // Whole words only, so a title like "Studio" keeps its "Audio"-looking end.
+                if lower == word || lower.hasSuffix(" " + word) {
+                    text = String(text.dropLast(suffix.count))
+                    trimmed = true
+                }
+            }
+        }
+        text = text.replacing(/\s{2,}/, with: " ")
+            // Titles often use a long dash between artist and song.
+            .replacingOccurrences(of: " – ", with: " - ").replacingOccurrences(of: " — ", with: " - ")
+        if let dash = text.range(of: " - ") {
+            // Featured artists ("Ft. KAFON") aren't part of the main artist's name.
+            let artist = String(text[..<dash.lowerBound])
+                .replacing(/(?i)\s+(ft\.?|feat\.?|featuring)\s.*$/, with: "")
+                .trimmingCharacters(in: .whitespaces)
+            let track = text[dash.upperBound...].trimmingCharacters(in: .whitespaces)
+            if !artist.isEmpty && !track.isEmpty { return (artist, track) }
+        }
+        return ("", text)
+    }
+
+    /// What to search LRCLIB for. A downloaded YouTube song that was identified on Deezer
+    /// has the real artist and album, so its artist is used when the title has none.
+    private static func youtubeQuery(_ track: Track) -> (artist: String, track: String) {
+        let cleaned = cleanYouTubeTitle(track.displayName)
+        if cleaned.artist.isEmpty && track.album != "YouTube" && !track.album.isEmpty {
+            return (track.displayArtist, cleaned.track)
+        }
+        return cleaned
+    }
+
+    /// Two levels, since YouTube uploads often have intros or outros:
+    /// within 2 seconds the timed lyrics follow the music; within 20 seconds they would drift,
+    /// so the words are shown as plain text instead. The artist, when known, must match too.
+    private static func bestForYouTube(_ matches: [Match], for track: Track) -> State {
+        let artist = youtubeQuery(track).artist.lowercased()
+        let sameArtist = matches.filter { match in
+            guard !artist.isEmpty else { return true }
+            let theirs = (match.artistName ?? "").lowercased()
+            return !theirs.isEmpty && (theirs.contains(artist) || artist.contains(theirs))
+        }
+        func within(_ seconds: Double) -> [Match] {
+            sameArtist.filter { match in
+                guard let wanted = track.duration, let length = match.duration else { return true }
+                return abs(Double(wanted) - length) <= seconds
+            }
+        }
+        let close = within(2)
+        for match in close {
+            let lines = parse(match.syncedLyrics ?? "")
+            if !lines.isEmpty { return .synced(lines) }
+        }
+        let near = within(20)
+        // Plain words, or timed lyrics with their times removed.
+        let words = near.compactMap { match -> String? in
+            if let plain = match.plainLyrics, !plain.isEmpty { return plain }
+            let lines = parse(match.syncedLyrics ?? "")
+            return lines.isEmpty ? nil : lines.map(\.text).joined(separator: "\n")
+        }
+        if let text = words.first { return .plain(text) }
+        return near.contains { $0.instrumental == true } ? .instrumental : .notFound
+    }
+
     /// Reads lines such as "[01:23.45] words".
     static func parse(_ text: String) -> [Line] {
         text.split(whereSeparator: \.isNewline).enumerated().compactMap { index, line in
@@ -171,7 +266,8 @@ struct CurrentLyric: View {
         case .instrumental: return "Instrumental"
         case .failed: return "Couldn’t load lyrics"
         case .plain: return "No timed lyrics for this song"
-        case .notFound, .synced: return "No lyrics found for this song"
+        case .notFound, .synced:
+            return track.source == .youtube ? "No lyrics found for this YouTube version" : "No lyrics found for this song"
         }
     }
 }

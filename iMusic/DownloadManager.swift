@@ -34,16 +34,39 @@ final class DownloadManager: ObservableObject {
         // Forget songs whose file was deleted or moved in Finder.
         for entry in saved {
             guard let track = entry.track,
-                  FileManager.default.fileExists(atPath: Self.folder.appendingPathComponent(entry.fileName).path)
+                  FileManager.default.fileExists(atPath: Self.location(of: entry.fileName).path)
             else { continue }
             tracks.append(track)
             fileNames[track.id] = entry.fileName
         }
+        moveIntoFolder()
+    }
+
+    /// YouTube downloads used to be saved in ~/Music/MusicApp. Moves them into
+    /// ~/Downloads/iMusic, so all downloads are in one folder.
+    private func moveIntoFolder() {
+        var moved = false
+        for (id, name) in fileNames where name.hasPrefix("/") {
+            let old = URL(fileURLWithPath: name)
+            guard let new = try? Self.freeLocation(name: old.deletingPathExtension().lastPathComponent,
+                                                   ext: old.pathExtension),
+                  (try? FileManager.default.moveItem(at: old, to: new)) != nil else { continue }
+            let oldLyrics = Self.lyricsFile(for: old)
+            if FileManager.default.fileExists(atPath: oldLyrics.path) {
+                try? FileManager.default.moveItem(at: oldLyrics, to: Self.lyricsFile(for: new))
+            }
+            fileNames[id] = new.lastPathComponent
+            moved = true
+        }
+        if moved { save() }
     }
 
     // MARK: Asking about a song
 
-    static func canDownload(_ track: Track) -> Bool { track.source != .youtube }
+    /// YouTube songs only through the YouTube page (yt-dlp); once saved they count as downloaded.
+    static func canDownload(_ track: Track) -> Bool {
+        track.source != .youtube || shared.localFile(for: track) != nil
+    }
 
     func state(of track: Track) -> State? {
         if let file = localFile(for: track) { return .finished(file) }
@@ -52,7 +75,7 @@ final class DownloadManager: ObservableObject {
 
     /// The saved file for a song, if it has been downloaded.
     func localFile(for track: Track) -> URL? {
-        fileNames[track.id].map { Self.folder.appendingPathComponent($0) }
+        fileNames[track.id].map(Self.location(of:))
     }
 
     // MARK: Actions
@@ -69,6 +92,10 @@ final class DownloadManager: ObservableObject {
                         throw DownloadError.onlyPreview
                     }
                     link = full
+                }
+                // Zade offers each song at several sizes; use the one chosen in Settings.
+                if track.source == .zade || track.source == .deezer {
+                    link = AppSettings.shared.quality.zadeLink(link)
                 }
                 guard let url = URL(string: link) else { throw URLError(.badURL) }
                 let (tempFile, response) = try await URLSession.shared.download(from: url)
@@ -120,6 +147,144 @@ final class DownloadManager: ObservableObject {
     func openFolder() {
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         NSWorkspace.shared.open(Self.folder)
+    }
+
+    // MARK: yt-dlp downloads (YouTube fallback)
+
+    /// Puts a song saved by yt-dlp on the Downloads page, so it plays in the app.
+    /// `details` is the real song found on Deezer; without it the YouTube title and thumbnail are used.
+    /// The length stays the video's, since that is what the file plays.
+    @discardableResult
+    func addYouTubeDownload(_ candidate: YouTubeCandidate, file: URL, details: Track? = nil) -> Track {
+        let names = candidate.songAndArtist
+        let track = Track(id: "youtube-" + candidate.id,
+                          title: details?.title ?? names.song, artist: details?.artist ?? names.artist,
+                          album: details?.album ?? "YouTube",
+                          image: details?.image ?? "https://i.ytimg.com/vi/\(candidate.id)/hqdefault.jpg",
+                          audio: candidate.id, duration: candidate.duration, source: .youtube)
+        tracks.removeAll { $0.id == track.id }
+        tracks.insert(track, at: 0)
+        fileNames[track.id] = file.path.hasPrefix(Self.folder.path + "/") ? file.lastPathComponent : file.path
+        active[track.id] = nil
+        save()
+        return track
+    }
+
+    /// Finds the real song on Deezer (title, artist, album, cover) and its lyrics for a
+    /// YouTube download, then saves both. Used right after downloading, and from
+    /// "Find Song Details & Lyrics" for songs downloaded earlier.
+    @discardableResult
+    func identifyYouTubeDownload(_ track: Track, youtubeTitle: String) async -> (track: Track, identified: Bool, hasLyrics: Bool) {
+        let cleaned = LyricsStore.cleanYouTubeTitle(youtubeTitle)
+        let artist = cleaned.artist.isEmpty ? track.displayArtist : cleaned.artist
+        let details = await DeezerService.identify(artist: artist, title: cleaned.track,
+                                                   youtubeTitle: youtubeTitle, duration: track.duration ?? 0)
+        var updated = track
+        if let details {
+            // The length stays the video's, since that is what the file plays.
+            updated = Track(id: track.id, title: details.title, artist: details.artist, album: details.album,
+                            image: details.image ?? track.image, audio: track.audio,
+                            duration: track.duration, source: .youtube)
+            if let index = tracks.firstIndex(where: { $0.id == track.id }) { tracks[index] = updated }
+            save()
+        }
+
+        // Look the lyrics up again with the new details; keep the old ones if none are found.
+        var oldLyrics: String?
+        if let file = localFile(for: updated) {
+            let lyricsFile = Self.lyricsFile(for: file)
+            oldLyrics = try? String(contentsOf: lyricsFile, encoding: .utf8)
+            try? FileManager.default.removeItem(at: lyricsFile)
+        }
+        LyricsStore.shared.forget(updated)
+        let lyrics = await LyricsStore.shared.lyricsForDownload(updated) ?? oldLyrics
+        if lyrics != nil, lyrics == oldLyrics { LyricsStore.shared.forget(updated) } // show the restored ones
+        await finishYouTubeDownload(updated, lyrics: lyrics)
+        return (updated, details != nil, lyrics != nil)
+    }
+
+    /// Saves the lyrics beside a YouTube download (so they show offline), then writes the
+    /// title, artist, album, cover and lyrics into the MP3 so other apps show them too.
+    func finishYouTubeDownload(_ track: Track, lyrics: String?) async {
+        guard let file = localFile(for: track) else { return }
+        if let lyrics {
+            try? lyrics.write(to: Self.lyricsFile(for: file), atomically: true, encoding: .utf8)
+        }
+        var cover: Data?
+        if let image = track.image, let url = URL(string: image) {
+            cover = try? await URLSession.shared.data(from: url).0
+        }
+        let plainLyrics = lyrics.map(LyricsStore.plainText(fromSaved:))
+        let (title, artist, album) = (track.displayName, track.displayArtist, track.displayAlbum)
+        await Task.detached {
+            try? Self.tagMP3(file, title: title, artist: artist, album: album, lyrics: plainLyrics, cover: cover)
+        }.value
+    }
+
+    /// Writes tags into an MP3 with ffmpeg. The audio is copied as is, not re-encoded.
+    private nonisolated static func tagMP3(_ file: URL, title: String, artist: String, album: String,
+                                           lyrics: String?, cover: Data?) throws {
+        guard file.pathExtension.lowercased() == "mp3",
+              let ffmpeg = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
+                .first(where: FileManager.default.isExecutableFile(atPath:)) else { return }
+        let work = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+
+        var arguments = ["-v", "error", "-y", "-i", file.path]
+        if let cover {
+            let coverFile = work.appending(path: "cover.jpg")
+            try cover.write(to: coverFile)
+            arguments += ["-i", coverFile.path, "-map", "0:a", "-map", "1",
+                          "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)"]
+        } else {
+            arguments += ["-map", "0:a"]
+        }
+        arguments += ["-c", "copy", "-id3v2_version", "3",
+                      "-metadata", "title=\(title)", "-metadata", "artist=\(artist)"]
+        if !album.isEmpty && album != "YouTube" { arguments += ["-metadata", "album=\(album)"] }
+        if let lyrics { arguments += ["-metadata", "lyrics=\(lyrics)"] }
+        let output = work.appending(path: "tagged.mp3")
+        arguments.append(output.path)
+
+        _ = try YouTubeService.runSync(URL(fileURLWithPath: ffmpeg), arguments)
+        _ = try FileManager.default.replaceItemAt(file, withItemAt: output)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+    }
+
+    func hasYouTubeDownload(videoID: String) -> Bool { fileNames["youtube-" + videoID] != nil }
+
+    /// Saved names are relative to ~/Downloads/iMusic; full paths (older YouTube downloads) are kept as is.
+    private static func location(of fileName: String) -> URL {
+        fileName.hasPrefix("/") ? URL(fileURLWithPath: fileName) : folder.appendingPathComponent(fileName)
+    }
+
+    /// Downloads one YouTube video's audio as MP3 into ~/Downloads/iMusic, with the other downloads.
+    /// Blocks until yt-dlp finishes, so call it from a background task.
+    /// `bitrate` is in kbps; pass AppSettings.shared.quality.rawValue.
+    nonisolated func downloadYouTube(videoID: String, title: String, bitrate: Int = 320) throws -> URL {
+        try Self.runYTDLPDownload(url: "https://www.youtube.com/watch?v=\(videoID)", title: title, bitrate: bitrate)
+    }
+
+    /// Downloads any link yt-dlp understands as MP3 into ~/Downloads/iMusic.
+    /// Blocks until yt-dlp finishes, so call it from a background task.
+    nonisolated static func download(url: String, title: String) throws -> URL {
+        try runYTDLPDownload(url: url, title: title)
+    }
+
+    private nonisolated static func runYTDLPDownload(url: String, title: String, bitrate: Int = 320) throws -> URL {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let safeTitle = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: "_")
+        _ = try YouTubeService.runSync(try YouTubeService.ytDLPPath(), [
+            "-x", "--audio-format", "mp3", "--audio-quality", "\(bitrate)K", "--no-playlist", "--no-warnings",
+            "-o", "\(folder.path)/\(safeTitle).%(ext)s",
+            url,
+        ])
+        let file = folder.appendingPathComponent("\(safeTitle).mp3")
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            throw YTDLPError.failed("the MP3 file wasn't created (is ffmpeg installed?)")
+        }
+        return file
     }
 
     // MARK: Lyrics
@@ -180,7 +345,7 @@ final class DownloadManager: ObservableObject {
     }
 
     /// ~/Downloads/iMusic
-    static var folder: URL {
+    nonisolated static var folder: URL {
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
         return downloads.appendingPathComponent("iMusic", isDirectory: true)
     }

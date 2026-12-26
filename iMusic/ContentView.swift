@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     private enum Page: Hashable {
-        case search, home, liked, myMusic, downloads, playlist(Playlist.ID), genre(Genre), detail(Navigator.Destination)
+        case search, settings, youtube, home, liked, myMusic, downloads, playlist(Playlist.ID), genre(Genre), detail(Navigator.Destination)
     }
 
     @Environment(\.openWindow) private var openWindow
@@ -29,7 +29,7 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $page) {
-                Label("Search", systemImage: "magnifyingglass").tag(Page.search)
+                Label("YouTube", systemImage: "play.rectangle").tag(Page.youtube)
                 Label("Home", systemImage: "house").tag(Page.home)
                 Section("Library") {
                     Label("Liked Songs", systemImage: "heart").tag(Page.liked)
@@ -54,12 +54,19 @@ struct ContentView: View {
                 }
             }
             .safeAreaInset(edge: .top, spacing: 4) { searchField }
+            // Sidebar icons use the app colour from Settings, not the Mac's accent colour.
+            .listItemTint(.fixed(Color.musicAccent))
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                SidebarSettingsButton(isSelected: page == .settings) { page = .settings }
+            }
             .navigationSplitViewColumnWidth(min: 190, ideal: 215, max: 280)
         } detail: {
             HStack(spacing: 0) {
             Group {
                 switch page ?? .home {
                 case .search: searchPage
+                case .youtube: YouTubeSearchPage()
+                case .settings: SettingsView()
                 case .home: HomePage(catalog: catalog, known: knownSongs) { page = .genre($0) }
                 case .liked: LikedSongsPage()
                 case .myMusic: MyMusicPage()
@@ -80,10 +87,14 @@ struct ContentView: View {
             }
             .animation(.easeInOut(duration: 0.3), value: lyrics.isOpen)
             .onChange(of: page) {
+                if page == .youtube, !searchedFor.isEmpty, YouTubeSearchModel.shared.searchedFor != searchedFor {
+                    YouTubeSearchModel.shared.search(searchedFor)
+                }
                 lyrics.isOpen = false
                 isSearchFocused = false
                 if case .detail = page {} else { trail = [] }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .showSettings)) { _ in page = .settings }
             .onReceive(Navigator.shared.opened) { destination in
                 lyrics.isOpen = false
                 if page == .detail(destination) { return }
@@ -100,6 +111,10 @@ struct ContentView: View {
             .overlay(alignment: .bottomTrailing) { youtubePanel }
         }
         .navigationTitle("iMusic")
+        .sheet(isPresented: Binding(get: { playlists.customizing != nil },
+                                    set: { if !$0 { playlists.customizing = nil } })) {
+            if let id = playlists.customizing { PlaylistCustomizer(id: id) }
+        }
         .alert(isRenaming ? "Rename Playlist" : "New Playlist", isPresented: isNaming) {
             TextField("Name", text: $playlists.nameField)
             Button(isRenaming ? "Rename" : "Create") {
@@ -220,7 +235,7 @@ struct ContentView: View {
     /// YouTube's terms require its player to stay visible, so YouTube songs
     /// play in this small video panel above the now-playing bar.
     @ViewBuilder private var youtubePanel: some View {
-        if player.currentTrack?.source == .youtube {
+        if player.isYouTube {
             YouTubePlayerView(player: player.youtube)
                 .frame(width: 320, height: 180)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -266,10 +281,53 @@ struct ContentView: View {
         }
 
         status = errors.joined(separator: " | ")
+        // Nothing found anywhere: go straight to YouTube with the same search.
+        if zadeResults.isEmpty && deezerResults.isEmpty && jamendoResults.isEmpty && youtubeResults.isEmpty
+            && myResults.isEmpty && page == .search {
+            YouTubeSearchModel.shared.search(text)
+            page = .youtube
+        }
     }
 
     /// Title and artist in lowercase, used to spot the same song from two services.
     private static func songKey(_ track: Track) -> String {
         "\(track.displayName.lowercased())|\(track.displayArtist.lowercased())"
+    }
+}
+
+/// "Settings" pinned to the bottom of the sidebar. Looks and highlights like a sidebar row.
+private struct SidebarSettingsButton: View {
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "gearshape.fill")
+                    .foregroundStyle(Color.musicAccent)
+                    .frame(width: 20)
+                Text("Settings")
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 13))
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isSelected ? Color.musicAccent.opacity(0.22)
+                          : hovering ? Color.primary.opacity(0.08) : .clear)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .overlay(alignment: .top) { Divider().padding(.horizontal, 12) }
+        .help("Appearance, app color, window size and download quality (⌘,)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

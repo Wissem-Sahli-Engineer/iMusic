@@ -50,8 +50,15 @@ final class YouTubeSearchModel: ObservableObject {
             defer { previewingID = nil }
             do {
                 let file = try await YouTubeService.previewFile(for: candidate.id)
-                PlayerManager.shared.play(urlString: file.absoluteString, title: candidate.songAndArtist.song, isPreview: true)
+                // The raw YouTube title and exact length, so lyrics can be matched within 2 seconds.
+                let track = Track(id: "youtube-" + candidate.id, title: candidate.title, artist: candidate.channel,
+                                  album: "YouTube", image: "https://i.ytimg.com/vi/\(candidate.id)/hqdefault.jpg",
+                                  audio: candidate.id, duration: candidate.duration, source: .youtube)
+                PlayerManager.shared.play(urlString: file.absoluteString, title: candidate.songAndArtist.song,
+                                          isPreview: true, track: track)
                 playingID = candidate.id
+                // Start finding lyrics now, so they're ready when the lyrics panel opens.
+                Task { await LyricsStore.shared.load(track) }
             } catch {
                 status = "Preview failed: \(error.localizedDescription)"
             }
@@ -66,13 +73,18 @@ final class YouTubeSearchModel: ObservableObject {
         Task {
             defer { downloadingID = nil }
             let manager = DownloadManager.shared
+            let bitrate = AppSettings.shared.quality.rawValue
             let result = await Task.detached {
-                Result { try manager.downloadYouTube(videoID: candidate.id, title: "\(names.artist) - \(names.song)") }
+                Result { try manager.downloadYouTube(videoID: candidate.id, title: "\(names.artist) - \(names.song)", bitrate: bitrate) }
             }.value
             switch result {
             case .success(let file):
-                manager.addYouTubeDownload(candidate, file: file)
-                status = "Saved to ~/Music/MusicApp. It's in Downloads too."
+                let saved = manager.addYouTubeDownload(candidate, file: file)
+                // Find the real song (title, artist, album, cover) and its lyrics, so they show offline.
+                status = "Finding song details and lyrics…"
+                let result = await manager.identifyYouTubeDownload(saved, youtubeTitle: candidate.title)
+                let found = result.identified ? " as “\(result.track.displayName)” by \(result.track.displayArtist)" : ""
+                status = "Saved\(found)\(result.hasLyrics ? " with lyrics" : ", no lyrics found"). Find it in Downloads."
             case .failure(let error):
                 status = "Download failed: \(error.localizedDescription)"
             }

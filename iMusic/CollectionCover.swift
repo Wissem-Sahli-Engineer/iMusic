@@ -8,40 +8,47 @@ struct CollectionCover: View {
     let icon: String
     let fallback: LinearGradient
     var isTile = false
+    /// Classic covers: black drawings on white, like the app icon.
+    @ObservedObject private var settings = AppSettings.shared
 
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
+            let classic = settings.classicCovers
             ZStack(alignment: isTile ? .bottomLeading : .topLeading) {
                 if let art = CoverArt.named[title] {
-                    MeshGradient(width: 3, height: 3, points: [
-                        [0, 0], [0.5, 0], [1, 0],
-                        [0, 0.45], [0.6, 0.4], [1, 0.55],
-                        [0, 1], [0.45, 1], [1, 1],
-                    ], colors: art.mesh)
+                    if classic {
+                        Rectangle().fill(.white)
+                    } else {
+                        MeshGradient(width: 3, height: 3, points: [
+                            [0, 0], [0.5, 0], [1, 0],
+                            [0, 0.45], [0.6, 0.4], [1, 0.55],
+                            [0, 1], [0.45, 1], [1, 1],
+                        ], colors: art.mesh)
+                    }
                     Canvas { context, size in
-                        art.draw(in: &context, size: size, isTile: isTile)
+                        art.draw(in: &context, size: size, isTile: isTile, classic: classic)
                     }
                 } else {
-                    Rectangle().fill(fallback)
+                    if classic { Rectangle().fill(.white) } else { Rectangle().fill(fallback) }
                     Image(systemName: icon)
                         .font(.system(size: side * 0.36, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(classic ? Color.black : .white.opacity(0.9))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 Text(title)
                     .font(.system(size: isTile ? 17 : side * 0.125, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(classic ? Color.black : .white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                    .shadow(color: .black.opacity(classic ? 0 : 0.25), radius: 3, y: 1)
                     .padding(isTile ? 12 : side * 0.08)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: isTile ? 12 : 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: isTile ? 12 : 14, style: .continuous)
-                .strokeBorder(.white.opacity(0.12), lineWidth: 1)
+                .strokeBorder(settings.classicCovers ? .black.opacity(0.12) : .white.opacity(0.12), lineWidth: 1)
         }
     }
 }
@@ -79,7 +86,11 @@ struct CoverArt {
         Color(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 
-    func draw(in context: inout GraphicsContext, size: CGSize, isTile: Bool) {
+    /// `classic` draws the same shape in black on white: shapes are solid ink, and the
+    /// parts normally in the deep colour become white cut-outs.
+    func draw(in context: inout GraphicsContext, size: CGSize, isTile: Bool, classic: Bool = false) {
+        let light = classic ? Color.black : self.light
+        let deep = classic ? Color.white : self.deep
         // The shape is laid out in a square: the lower right of a cover, the right of a tile.
         let s = isTile ? size.height * 1.15 : size.width
         let origin = isTile ? CGPoint(x: size.width - s * 0.95, y: -s * 0.12) : .zero
@@ -94,7 +105,9 @@ struct CoverArt {
         }
         /// Fades from white to a tint, so shapes look lit from above.
         func lit(_ top: Double, _ bottom: Double, tint: Color? = nil, from y0: Double = 0.3, to y1: Double = 1) -> GraphicsContext.Shading {
-            .linearGradient(Gradient(colors: [.white.opacity(top), (tint ?? .white).opacity(bottom)]),
+            // Flat ink, a little lighter for shapes that are faint in colour.
+            if classic { return .color(.black.opacity(0.25 + 0.75 * max(top, bottom))) }
+            return .linearGradient(Gradient(colors: [.white.opacity(top), (tint ?? .white).opacity(bottom)]),
                             startPoint: p(0.5, y0), endPoint: p(0.5, y1))
         }
 
@@ -122,12 +135,13 @@ struct CoverArt {
                 context.fill(circle(1, 1, r), with: i.isMultiple(of: 2) ? lit(0.8, 0.45, tint: light) : .color(deep.opacity(0.75)))
             }
         case .record:
-            context.fill(circle(0.66, 0.7, 0.4), with: .color(.black.opacity(0.55)))
+            context.fill(circle(0.66, 0.7, 0.4), with: .color(.black.opacity(classic ? 1 : 0.55)))
             for r in [0.36, 0.31, 0.26, 0.21] {
-                context.stroke(circle(0.66, 0.7, r), with: lit(0.35, 0.08), lineWidth: max(1, s * 0.006))
+                context.stroke(circle(0.66, 0.7, r), with: classic ? .color(.white.opacity(0.35)) : lit(0.35, 0.08),
+                               lineWidth: max(1, s * 0.006))
             }
-            context.fill(circle(0.66, 0.7, 0.15), with: lit(0.95, 0.9, tint: light, from: 0.55, to: 0.85))
-            context.fill(circle(0.66, 0.7, 0.025), with: .color(deep))
+            context.fill(circle(0.66, 0.7, 0.15), with: classic ? .color(.white) : lit(0.95, 0.9, tint: light, from: 0.55, to: 0.85))
+            context.fill(circle(0.66, 0.7, 0.025), with: .color(classic ? .black : deep))
         case .keys:
             for i in 0..<5 {
                 context.fill(bar(0.1 + Double(i) * 0.18, 0.36, 0.17, 0.9, 0.025), with: lit(0.95, 0.6, tint: light))
@@ -149,7 +163,8 @@ struct CoverArt {
                 wave.addLine(to: CGPoint(x: w, y: size.height))
                 wave.addLine(to: CGPoint(x: 0, y: size.height))
                 wave.closeSubpath()
-                context.fill(wave, with: .color((i == 2 ? deep : light).opacity(i == 2 ? 0.85 : 0.35 + Double(i) * 0.15)))
+                let fill = i == 2 ? (classic ? Color.black : deep) : light
+                context.fill(wave, with: .color(fill.opacity(i == 2 ? 0.85 : 0.35 + Double(i) * 0.15)))
             }
         case .strings:
             context.fill(circle(0.62, 0.68, 0.36), with: lit(0.55, 0.25, tint: light))
@@ -159,7 +174,7 @@ struct CoverArt {
                 var string = Path()
                 string.move(to: p(x, isTile ? 0 : 0.27))
                 string.addLine(to: p(x, 1.1))
-                context.stroke(string, with: isTile ? .color(.white.opacity(0.85)) : lit(0, 0.9, from: 0.27, to: 0.42), lineWidth: max(1, s * 0.008))
+                context.stroke(string, with: isTile ? .color((classic ? Color.black : .white).opacity(0.85)) : lit(0, 0.9, from: 0.27, to: 0.42), lineWidth: max(1, s * 0.008))
             }
         case .heart, .note:
             var symbol = context.resolve(Image(systemName: motif == .heart ? "heart.fill" : "music.note"))

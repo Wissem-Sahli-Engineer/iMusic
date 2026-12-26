@@ -23,6 +23,8 @@ final class PlayerManager: ObservableObject {
 
     @Published var nowPlaying: String = ""
     @Published private(set) var isPlaying = false
+    /// True while a YouTube fallback preview plays (see play(urlString:title:isPreview:)).
+    @Published private(set) var isPreview = false
     /// The track being played, used for artwork and artist name.
     @Published private(set) var currentTrack: Track?
     @Published private(set) var queue: [Track] = []
@@ -47,7 +49,11 @@ final class PlayerManager: ObservableObject {
     private var fadeTimer: Timer?
     private var statusObserver: AnyCancellable?
 
-    private var isYouTube: Bool { currentTrack?.source == .youtube }
+    /// True while the YouTube video player is in use. Downloaded YouTube songs play from their file instead.
+    var isYouTube: Bool {
+        guard !isPreview, let currentTrack, currentTrack.source == .youtube else { return false }
+        return DownloadManager.shared.localFile(for: currentTrack) == nil
+    }
 
     private init() {
         observePlayer()
@@ -159,13 +165,14 @@ final class PlayerManager: ObservableObject {
     /// Plays a track and remembers the list it came from for previous / next.
     func play(_ track: Track, in tracks: [Track]) {
         endCrossfade()
+        isPreview = false
         currentTrack = track
         queue = tracks
         progress.currentTime = 0
         progress.duration = Double(track.duration ?? 0)
         nowPlaying = track.displayName
 
-        if track.source == .youtube {
+        if track.source == .youtube, DownloadManager.shared.localFile(for: track) == nil {
             player.replaceCurrentItem(with: nil)
             youtube.load(videoID: track.audio)
             youtube.setVolume(volume)
@@ -189,6 +196,37 @@ final class PlayerManager: ObservableObject {
             player.replaceCurrentItem(with: AVPlayerItem(url: url))
             player.play()
         }
+    }
+
+    /// Plays a bare stream link that isn't a song in a list, such as a YouTube fallback preview.
+    /// `track` describes what is playing, for lyrics, artwork and the artist name.
+    func play(urlString: String, title: String, isPreview: Bool = false, track: Track? = nil) {
+        guard let url = URL(string: urlString) else { return }
+        endCrossfade()
+        youtube.stop()
+        // Set first: isYouTube reads it, and a preview always plays its file, not the video player.
+        self.isPreview = isPreview
+        currentTrack = track
+        queue = []
+        progress.currentTime = 0
+        progress.duration = Double(track?.duration ?? 0)
+        nowPlaying = isPreview ? "\(title) (Preview)" : title
+        player.replaceCurrentItem(with: AVPlayerItem(url: url))
+        player.play()
+    }
+
+    /// Stops playback completely and clears the now-playing song.
+    func stop() {
+        endCrossfade()
+        youtube.stop()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        currentTrack = nil
+        isPreview = false
+        isPlaying = false
+        progress.currentTime = 0
+        progress.duration = 0
+        nowPlaying = ""
     }
 
     func pause() {
