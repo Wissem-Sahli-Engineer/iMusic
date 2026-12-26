@@ -100,6 +100,7 @@ final class YouTubeSearchModel: ObservableObject {
 /// preview and a download for only the one picked.
 struct YouTubeSearchPage: View {
     @ObservedObject private var model = YouTubeSearchModel.shared
+    @ObservedObject private var connection = Connectivity.shared
     @FocusState private var isFieldFocused: Bool
 
     var body: some View {
@@ -125,6 +126,10 @@ struct YouTubeSearchPage: View {
         }
         .animation(.easeOut(duration: 0.2), value: model.status)
         .animation(.easeOut(duration: 0.2), value: model.candidates)
+        // A search that failed while offline runs again once the connection is back.
+        .onChange(of: connection.reconnects) {
+            if model.error != nil, !model.searchedFor.isEmpty { model.search(model.searchedFor) }
+        }
     }
 
     private var searchField: some View {

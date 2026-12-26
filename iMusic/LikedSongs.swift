@@ -80,7 +80,8 @@ struct LikedSongsPage: View {
                     gradient: LinearGradient(colors: [.musicAccent, .purple],
                                              startPoint: .topLeading, endPoint: .bottomTrailing),
                     subtitle: liked.tracks.count == 1 ? "1 song" : "\(liked.tracks.count) songs",
-                    tracks: liked.tracks
+                    tracks: liked.tracks,
+                    canDownloadAll: true
                 )
                 if liked.tracks.isEmpty {
                     ContentUnavailableView("No Liked Songs Yet", systemImage: "heart",

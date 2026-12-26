@@ -18,6 +18,7 @@ struct NowPlayingBar: View {
             TransportControls(player: player)
 
             HStack(spacing: 12) {
+                RadioButton(size: 13)
                 Button(action: toggleLyrics) {
                     Artwork(urlString: player.currentTrack?.image, cornerRadius: 6)
                         .frame(width: 42, height: 42)

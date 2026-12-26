@@ -94,6 +94,20 @@ final class CatalogStore: ObservableObject {
     }
 
     @Published private(set) var shelves: [String: Shelf] = [:]
+    private var reconnected: AnyCancellable?
+
+    init() {
+        // Back online: each row that failed loads again on its own.
+        reconnected = Connectivity.shared.$reconnects.dropFirst().sink { [weak self] _ in
+            Task { @MainActor in self?.retryFailed() }
+        }
+    }
+
+    func retryFailed() {
+        for genre in Genre.all {
+            if case .failed = shelves[genre.id] { load(genre, retry: true) }
+        }
+    }
 
     func load(_ genre: Genre, retry: Bool = false) {
         if shelves[genre.id] != nil, !retry { return }

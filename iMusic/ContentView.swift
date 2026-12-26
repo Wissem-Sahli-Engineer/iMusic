@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     private enum Page: Hashable {
-        case search, settings, youtube, home, liked, myMusic, downloads, playlist(Playlist.ID), genre(Genre), detail(Navigator.Destination)
+        case search, settings, youtube, home, liked, myMusic, downloads, stats, playlist(Playlist.ID), genre(Genre), detail(Navigator.Destination)
     }
 
     @Environment(\.openWindow) private var openWindow
@@ -14,6 +14,8 @@ struct ContentView: View {
 
     @State private var query = ""
     @FocusState private var isSearchFocused: Bool
+    /// Keeps suggestions open while the pointer is on them, so a click reaches them.
+    @State private var hoveringSuggestions = false
     @State private var myResults: [Track] = []
     @State private var zadeResults: [Track] = []
     @State private var youtubeResults: [Track] = []
@@ -21,6 +23,10 @@ struct ContentView: View {
     @State private var deezerResults: [Track] = []
     @State private var isSearching = false
     @State private var status = ""
+    /// No service could be reached for the last search.
+    @State private var searchFailed = false
+    @ObservedObject private var connection = Connectivity.shared
+    @ObservedObject private var share = ShareCenter.shared
     @StateObject private var player = PlayerManager.shared
     @ObservedObject private var lyrics = LyricsScreen.shared
     @ObservedObject private var playlists = PlaylistStore.shared
@@ -35,6 +41,7 @@ struct ContentView: View {
                     Label("Liked Songs", systemImage: "heart").tag(Page.liked)
                     Label("My Music", systemImage: "music.note").tag(Page.myMusic)
                     Label("Downloads", systemImage: "arrow.down.circle").tag(Page.downloads)
+                    Label("Your Stats", systemImage: "chart.bar.xaxis").tag(Page.stats)
                 }
                 Section("Playlists") {
                     ForEach(playlists.playlists) { playlist in
@@ -53,7 +60,21 @@ struct ContentView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 4) { searchField }
+            .safeAreaInset(edge: .top, spacing: 4) {
+                VStack(spacing: 6) {
+                    searchField
+                    if isSearchFocused || hoveringSuggestions {
+                        SearchSuggestions(query: query) { text in
+                            query = text
+                            hoveringSuggestions = false
+                            submitSearch()
+                        }
+                        .onHover { hoveringSuggestions = $0 }
+                        .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.15), value: isSearchFocused)
+            }
             // Sidebar icons use the app colour from Settings, not the Mac's accent colour.
             .listItemTint(.fixed(Color.musicAccent))
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -67,10 +88,11 @@ struct ContentView: View {
                 case .search: searchPage
                 case .youtube: YouTubeSearchPage()
                 case .settings: SettingsView()
-                case .home: HomePage(catalog: catalog, known: knownSongs) { page = .genre($0) }
+                case .home: HomePage(catalog: catalog, known: knownSongs, openDownloads: { page = .downloads }) { page = .genre($0) }
                 case .liked: LikedSongsPage()
                 case .myMusic: MyMusicPage()
                 case .downloads: DownloadsPage()
+                case .stats: StatsPage()
                 case .playlist(let id): PlaylistPage(id: id).id(id)
                 case .genre(let genre): GenrePage(genre: genre, catalog: catalog).id(genre)
                 case .detail(let destination):
@@ -95,6 +117,10 @@ struct ContentView: View {
                 if case .detail = page {} else { trail = [] }
             }
             .onReceive(NotificationCenter.default.publisher(for: .showSettings)) { _ in page = .settings }
+            // Back online: a search that couldn't reach anything runs again.
+            .onChange(of: connection.reconnects) {
+                if searchFailed, !searchedFor.isEmpty { Task { await runSearch(searchedFor) } }
+            }
             .onReceive(Navigator.shared.opened) { destination in
                 lyrics.isOpen = false
                 if page == .detail(destination) { return }
@@ -109,8 +135,11 @@ struct ContentView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { NowPlayingBar() }
             .overlay(alignment: .bottomTrailing) { youtubePanel }
+            // Service problems and short messages, above everything, lyrics included.
+            .overlay(alignment: .top) { NoticeStack().padding(.horizontal, 20) }
         }
         .navigationTitle("iMusic")
+        .sheet(item: $share.request) { ShareSheet(request: $0) }
         .sheet(isPresented: Binding(get: { playlists.customizing != nil },
                                     set: { if !$0 { playlists.customizing = nil } })) {
             if let id = playlists.customizing { PlaylistCustomizer(id: id) }
@@ -180,6 +209,7 @@ struct ContentView: View {
                 .focused($isSearchFocused)
                 .onReceive(Shortcuts.search) { isSearchFocused = true }
                 .onSubmit(submitSearch)
+                .onExitCommand { isSearchFocused = false }
             if !query.isEmpty {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
@@ -198,6 +228,7 @@ struct ContentView: View {
 
     private func submitSearch() {
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        SearchHistory.shared.add(query)
         page = .search
         lyrics.isOpen = false
         isSearchFocused = false // so the space bar plays and pauses again
@@ -222,6 +253,10 @@ struct ContentView: View {
                     GenreTiles { page = .genre($0) }
                 } else if isSearching {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 160)
+                } else if searchFailed {
+                    LoadError(message: connection.isOnline ? "could not connect" : "offline") {
+                        Task { await runSearch(searchedFor) }
+                    }
                 } else if zadeResults.isEmpty && deezerResults.isEmpty && youtubeResults.isEmpty && jamendoResults.isEmpty {
                     if myResults.isEmpty { Text("No songs found.").foregroundStyle(.secondary) }
                 } else {
@@ -258,12 +293,14 @@ struct ContentView: View {
     }
 
     /// Zade and Deezer are searched first. Only if both find nothing are YouTube and Jamendo tried.
-    func runSearch() async {
-        let text = query.trimmingCharacters(in: .whitespaces)
+    func runSearch(_ again: String? = nil) async {
+        let text = (again ?? query).trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
         searchedFor = text
         isSearching = true
         defer { isSearching = false }
         status = ""
+        searchFailed = false
         myResults = MyMusic.shared.search(text)
         zadeResults = []
         youtubeResults = []
@@ -292,7 +329,19 @@ struct ContentView: View {
             catch { errors.append("Jamendo failed: \(error.localizedDescription)") }
         }
 
-        status = errors.joined(separator: " | ")
+        // Services that were asked and could fail (the YouTube API is skipped without a key).
+        let tried = zadeResults.isEmpty && deezerResults.isEmpty ? (YouTubeService.isConfigured ? 4 : 3) : 2
+        let nothingFound = zadeResults.isEmpty && deezerResults.isEmpty && youtubeResults.isEmpty && jamendoResults.isEmpty
+        searchFailed = errors.count >= tried || (nothingFound && !errors.isEmpty && !connection.isOnline)
+        if searchFailed {
+            // Nothing could be reached; the page shows a message and searches again once online.
+            status = ""
+            return
+        }
+        // Some services failed: say which, plainly, without the raw error.
+        let failedNames = errors.compactMap { $0.components(separatedBy: " failed").first }
+        status = failedNames.isEmpty ? "" :
+            "\(ListFormatter.localizedString(byJoining: failedNames)) couldn’t be reached, so some songs may be missing."
         // Nothing found anywhere: go straight to YouTube with the same search.
         if zadeResults.isEmpty && deezerResults.isEmpty && jamendoResults.isEmpty && youtubeResults.isEmpty
             && myResults.isEmpty && page == .search {

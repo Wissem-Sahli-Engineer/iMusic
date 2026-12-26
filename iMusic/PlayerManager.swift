@@ -44,16 +44,21 @@ final class PlayerManager: ObservableObject {
     @Published var crossfade = UserDefaults.standard.integer(forKey: "crossfade") {
         didSet { UserDefaults.standard.set(crossfade, forKey: "crossfade") }
     }
+    /// When the list runs out, keep going with songs that sound like the last one.
+    @Published var autoplay = UserDefaults.standard.object(forKey: "autoplay") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoplay, forKey: "autoplay") }
+    }
+    /// The song autoplay last looked up similar songs for.
+    private var autoplaySeed: String?
+
     /// The song that is fading out.
     private var outgoing: AVPlayer?
     private var fadeTimer: Timer?
     private var statusObserver: AnyCancellable?
 
-    /// True while the YouTube video player is in use. Downloaded YouTube songs play from their file instead.
-    var isYouTube: Bool {
-        guard !isPreview, let currentTrack, currentTrack.source == .youtube else { return false }
-        return DownloadManager.shared.localFile(for: currentTrack) == nil
-    }
+    /// True while the YouTube web player is in use. That only happens when yt-dlp can't fetch
+    /// a YouTube song's audio; normally it plays as a file, so the equalizer works on it too.
+    @Published private(set) var isYouTube = false
 
     private init() {
         observePlayer()
@@ -165,17 +170,37 @@ final class PlayerManager: ObservableObject {
     /// Plays a track and remembers the list it came from for previous / next.
     func play(_ track: Track, in tracks: [Track]) {
         endCrossfade()
+        // Picking songs from another list ends a radio; moving through its own list doesn't.
+        if tracks.map(\.id) != queue.map(\.id) { isRadio = false }
         isPreview = false
         currentTrack = track
         queue = tracks
         progress.currentTime = 0
         progress.duration = Double(track.duration ?? 0)
         nowPlaying = track.displayName
+        prepareAutoplay(after: track)
 
+        isYouTube = false
         if track.source == .youtube, DownloadManager.shared.localFile(for: track) == nil {
-            player.replaceCurrentItem(with: nil)
-            youtube.load(videoID: track.audio)
-            youtube.setVolume(volume)
+            // Fetch the audio with yt-dlp (cached after the first time) and play it like any song,
+            // so the equalizer and crossfade work. The web player is only a backup.
+            youtube.stop()
+            player.pause()
+            Task {
+                nowPlaying = "\(track.displayName) (Loading…)"
+                let file = try? await YouTubeService.previewFile(for: track.audio)
+                guard currentTrack?.id == track.id else { return }
+                nowPlaying = track.displayName
+                if let file {
+                    player.replaceCurrentItem(with: makeItem(file))
+                    player.play()
+                } else {
+                    player.replaceCurrentItem(with: nil)
+                    isYouTube = true
+                    youtube.load(videoID: track.audio)
+                    youtube.setVolume(volume)
+                }
+            }
         } else if track.source == .deezer, DownloadManager.shared.localFile(for: track) == nil {
             // Deezer only has 30-second previews: play the full song from Zade when it has it.
             youtube.stop()
@@ -193,16 +218,30 @@ final class PlayerManager: ObservableObject {
                 guard currentTrack?.id == track.id else { return }
                 nowPlaying = full == nil ? "\(track.displayName) (Preview)" : track.displayName
                 guard let url = full ?? URL(string: track.audio) else { return }
-                player.replaceCurrentItem(with: AVPlayerItem(url: url))
+                player.replaceCurrentItem(with: makeItem(url))
                 player.play()
             }
         } else {
             youtube.stop()
             // Downloaded songs play from the saved file, so they work offline.
             guard let url = MyMusic.file(for: track) ?? DownloadManager.shared.localFile(for: track) ?? URL(string: track.audio) else { return }
-            player.replaceCurrentItem(with: AVPlayerItem(url: url))
+            player.replaceCurrentItem(with: makeItem(url))
             player.play()
         }
+    }
+
+    /// The exact position, for karaoke words (the published time only updates twice a second).
+    var exactTime: Double {
+        if isYouTube { return progress.currentTime }
+        let seconds = player.currentTime().seconds
+        return seconds.isFinite ? seconds : 0
+    }
+
+    /// A song to play, with the equalizer from Settings added once its audio is known.
+    private func makeItem(_ url: URL) -> AVPlayerItem {
+        let item = AVPlayerItem(url: url)
+        Task { await Equalizer.attach(to: item) }
+        return item
     }
 
     /// Plays a bare stream link that isn't a song in a list, such as a YouTube fallback preview.
@@ -211,14 +250,15 @@ final class PlayerManager: ObservableObject {
         guard let url = URL(string: urlString) else { return }
         endCrossfade()
         youtube.stop()
-        // Set first: isYouTube reads it, and a preview always plays its file, not the video player.
+        // A preview always plays its file, not the video player.
+        isYouTube = false
         self.isPreview = isPreview
         currentTrack = track
         queue = []
         progress.currentTime = 0
         progress.duration = Double(track?.duration ?? 0)
         nowPlaying = isPreview ? "\(title) (Preview)" : title
-        player.replaceCurrentItem(with: AVPlayerItem(url: url))
+        player.replaceCurrentItem(with: makeItem(url))
         player.play()
     }
 
@@ -229,6 +269,7 @@ final class PlayerManager: ObservableObject {
         player.pause()
         player.replaceCurrentItem(with: nil)
         currentTrack = nil
+        isYouTube = false
         isPreview = false
         isPlaying = false
         progress.currentTime = 0
@@ -295,6 +336,42 @@ final class PlayerManager: ObservableObject {
             play(queue[index - 1], in: queue)
         } else {
             seek(to: 0)
+        }
+    }
+
+    // MARK: Radio
+
+    /// Plays a song, then an endless run of songs that sound like it.
+    /// Similar songs keep being added as the list runs out, even with Autoplay off.
+    func startRadio(from track: Track) {
+        play(track, in: [track])
+        isRadio = true
+        prepareAutoplay(after: track) // does nothing if Autoplay already started looking
+        NoticeCenter.shared.info("Radio: \(track.displayName)", "Finding songs that sound like it…", icon: "dot.radiowaves.left.and.right")
+    }
+
+    /// True while a radio plays; ends when another list is picked.
+    @Published private(set) var isRadio = false
+
+    // MARK: Autoplay
+
+    /// While the last song of the list plays, finds similar ones and adds them to Up Next,
+    /// so the music carries on (and crossfades) without a gap.
+    private func prepareAutoplay(after track: Track) {
+        guard autoplay || isRadio, repeatMode == .off, !isPreview, queue.last?.id == track.id,
+              autoplaySeed != track.id else { return }
+        autoplaySeed = track.id
+        Task {
+            let more = await Recommender.shared.similar(to: track, avoiding: Set(queue.map(\.id)))
+            // Only if this is still the last song playing.
+            guard autoplay || isRadio, currentTrack?.id == track.id, queue.last?.id == track.id else { return }
+            if more.isEmpty {
+                if isRadio, queue.count == 1 {
+                    NoticeCenter.shared.info("Couldn’t make a radio for this song", "No similar songs were found.", icon: "dot.radiowaves.left.and.right")
+                }
+                return
+            }
+            queue.append(contentsOf: more.prefix(10))
         }
     }
 

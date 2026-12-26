@@ -67,7 +67,7 @@ nonisolated enum AcousticAnalyzer {
     }
 
     /// Features of many songs, four at a time. Songs that fail are left out.
-    static func features(of songs: [(id: String, preview: String)]) async -> [String: AcousticFeatures] {
+    @concurrent static func features(of songs: [(id: String, preview: String)]) async -> [String: AcousticFeatures] {
         var result: [String: AcousticFeatures] = [:]
         var waiting = songs[...]
         await withTaskGroup(of: (String, AcousticFeatures?).self) { group in
@@ -85,7 +85,7 @@ nonisolated enum AcousticAnalyzer {
         return result
     }
 
-    static func features(id: String, preview: String) async -> AcousticFeatures? {
+    @concurrent static func features(id: String, preview: String) async -> AcousticFeatures? {
         if let known = cache[id] { return known }
         guard let url = URL(string: preview), !preview.isEmpty,
               let (file, response) = try? await URLSession.shared.download(from: url),

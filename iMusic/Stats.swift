@@ -193,8 +193,9 @@ struct StatsPage: View {
             Spacer(minLength: 0)
         }
         .padding(26)
+        // A fixed dark card, the same whatever the app colour.
         .background(
-            LinearGradient(colors: [Color.musicAccent, Color.musicAccent.mix(with: .purple, by: 0.55)],
+            LinearGradient(colors: [Color(white: 0.22), Color(white: 0.08)],
                            startPoint: .topLeading, endPoint: .bottomTrailing),
             in: RoundedRectangle(cornerRadius: 22, style: .continuous)
         )

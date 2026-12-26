@@ -14,6 +14,28 @@ final class PlayHistory: ObservableObject {
     }
 
     @Published private(set) var entries: [Entry] = []
+
+    /// One listen: what, when and for how long. Used for listening stats.
+    nonisolated struct Play: Codable, Sendable {
+        let trackID: String
+        let title: String
+        let artist: String
+        let image: String?
+        let date: Date
+        let seconds: Int
+    }
+    @Published private(set) var plays: [Play] = []
+    /// The song whose listening time is being counted.
+    private var listening: Track?
+    nonisolated private static let playsFile: URL = {
+        let folder = URL.applicationSupportDirectory.appending(path: "iMusic", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appending(path: "Plays.json")
+    }()
+    /// Times each artist (lowercased) was skipped within the first 30 seconds.
+    @Published private(set) var skips: [String: Int] = [:]
+    /// The song playing before the current one, to notice skips.
+    private var lastTrack: Track?
     private var isCounted = false
     /// Seconds of the current song really played, so jumping ahead does not count.
     private var heard = 0.0
@@ -23,6 +45,36 @@ final class PlayHistory: ObservableObject {
     private init() {
         let data = UserDefaults.standard.data(forKey: Self.key) ?? Data()
         entries = (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+        skips = UserDefaults.standard.dictionary(forKey: "skippedArtists") as? [String: Int] ?? [:]
+        if let data = try? Data(contentsOf: Self.playsFile) {
+            plays = (try? JSONDecoder().decode([Play].self, from: data)) ?? []
+        } else {
+            // First run with stats: estimate from the play counts kept so far.
+            plays = entries.flatMap { entry in
+                Array(repeating: Play(trackID: entry.track.id, title: entry.track.displayName,
+                                      artist: entry.track.displayArtist, image: entry.track.image,
+                                      date: entry.last, seconds: min(entry.track.duration ?? 180, 600)),
+                      count: entry.count)
+            }
+            .sorted { $0.date < $1.date }
+            savePlays()
+        }
+    }
+
+    private func savePlays() {
+        let plays = plays
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(plays) { try? data.write(to: Self.playsFile, options: .atomic) }
+        }
+    }
+
+    /// Logs the time spent on the song that was playing, if it was more than a few seconds.
+    private func logListen() {
+        guard let listening, heard >= 10 else { return }
+        plays.append(Play(trackID: listening.id, title: listening.displayName, artist: listening.displayArtist,
+                          image: listening.image, date: .now, seconds: Int(heard)))
+        if plays.count > 50_000 { plays.removeFirst(plays.count - 50_000) }
+        savePlays()
     }
 
     /// Newest first.
@@ -44,8 +96,13 @@ final class PlayHistory: ObservableObject {
     func start() {
         guard cancellables.isEmpty else { return }
         let player = PlayerManager.shared
-        player.$currentTrack.map { $0?.id }.removeDuplicates()
-            .sink { [weak self] _ in self?.startOver() }
+        player.$currentTrack.removeDuplicates { $0?.id == $1?.id }
+            .sink { [weak self] track in
+                guard let self else { return }
+                noteSkip()
+                lastTrack = track
+                startOver()
+            }
             .store(in: &cancellables)
         player.progress.$currentTime
             .sink { [weak self] time in
@@ -64,7 +121,18 @@ final class PlayHistory: ObservableObject {
             .store(in: &cancellables)
     }
 
+    /// A song left after a few seconds, but before it counted as played, was skipped.
+    private func noteSkip() {
+        guard let lastTrack, !isCounted, heard >= 1, heard < 30, (lastTrack.duration ?? 0) > 60 else { return }
+        let artist = lastTrack.displayArtist.lowercased()
+        guard !artist.isEmpty else { return }
+        skips[artist, default: 0] += 1
+        UserDefaults.standard.set(skips, forKey: "skippedArtists")
+    }
+
     private func startOver() {
+        logListen()
+        listening = PlayerManager.shared.currentTrack
         isCounted = false
         heard = 0
     }
@@ -83,6 +151,10 @@ final class PlayHistory: ObservableObject {
 
     func clear() {
         entries = []
+        plays = []
+        savePlays()
+        skips = [:]
+        UserDefaults.standard.removeObject(forKey: "skippedArtists")
         save()
     }
 

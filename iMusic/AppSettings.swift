@@ -20,6 +20,15 @@ final class AppSettings: ObservableObject {
     @Published var quality: AudioQuality {
         didSet { defaults.set(quality.rawValue, forKey: "downloadQuality") }
     }
+    /// Equalizer preset for everything played in the app.
+    @Published var equalizer: EQPreset {
+        didSet { defaults.set(equalizer.rawValue, forKey: "equalizer"); EqualizerState.shared.set(equalizer.gains) }
+    }
+    /// Karaoke mode: the singer is turned down and lyrics light up word by word.
+    /// Starts off at each launch, so the voice is never missing by surprise.
+    @Published var karaoke = false {
+        didSet { EqualizerState.shared.karaoke = karaoke }
+    }
     @Published var windowSize: WindowSize {
         didSet { defaults.set(windowSize.rawValue, forKey: "windowSize") }
     }
@@ -30,6 +39,8 @@ final class AppSettings: ObservableObject {
         accent = AccentChoice(rawValue: defaults.string(forKey: "accentColor") ?? "") ?? .pink
         quality = AudioQuality(rawValue: defaults.integer(forKey: "downloadQuality")) ?? .high
         windowSize = WindowSize(rawValue: defaults.string(forKey: "windowSize") ?? "") ?? .standard
+        equalizer = EQPreset(rawValue: defaults.string(forKey: "equalizer") ?? "") ?? .flat
+        EqualizerState.shared.set(equalizer.gains)
     }
 
     /// Light or dark for every window, menus included.

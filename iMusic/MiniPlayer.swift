@@ -6,7 +6,7 @@ import Combine
 /// minimized or closed while a song is loaded.
 final class MiniPlayerController: ObservableObject {
     static let shared = MiniPlayerController()
-    static let size = NSSize(width: 340, height: 128)
+    static let size = NSSize(width: 340, height: 140)
 
     /// Set by the main window; reopens it after it was closed.
     var openMainWindow: (() -> Void)?

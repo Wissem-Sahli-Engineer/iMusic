@@ -61,6 +61,13 @@ nonisolated final class EqualizerState: @unchecked Sendable {
 
     var current: (gains: [Float], version: Int) { lock.withLock { $0 } }
 
+    private let karaokeLock = OSAllocatedUnfairLock(initialState: false)
+    /// Karaoke: turns down the singer (sound in the middle of the stereo picture).
+    var karaoke: Bool {
+        get { karaokeLock.withLock { $0 } }
+        set { karaokeLock.withLock { $0 = newValue } }
+    }
+
     func set(_ gains: [Float]) {
         lock.withLock { $0 = (gains, $0.version + 1) }
     }
@@ -72,14 +79,14 @@ nonisolated enum Equalizer {
     static let frequencies: [Double] = [60, 250, 1000, 4000, 12000]
 
     /// Attaches the equalizer to an item. Safe to call while it already plays.
-    static func attach(to item: AVPlayerItem) async {
+    @MainActor static func attach(to item: AVPlayerItem) async {
         guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first,
               let tap = makeTap() else { return }
         let parameters = AVMutableAudioMixInputParameters(track: track)
         parameters.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
         mix.inputParameters = [parameters]
-        await MainActor.run { item.audioMix = mix }
+        item.audioMix = mix
     }
 
     private static func makeTap() -> MTAudioProcessingTap? {
@@ -120,7 +127,7 @@ nonisolated private struct Biquad {
         z2 = Array(repeating: 0, count: channels)
     }
 
-    enum Kind { case lowShelf, peak, highShelf }
+    enum Kind { case lowShelf, peak, highShelf, lowPass }
 
     mutating func set(_ kind: Kind, frequency: Double, gain: Float, sampleRate: Double) {
         let a = pow(10, Double(gain) / 40)
@@ -128,6 +135,10 @@ nonisolated private struct Biquad {
         let cosW = cos(w), sinW = sin(w)
         var (nb0, nb1, nb2, na0, na1, na2): (Double, Double, Double, Double, Double, Double)
         switch kind {
+        case .lowPass:
+            let alpha = sinW / (2 * 0.7071) // Butterworth
+            (nb0, nb1, nb2) = ((1 - cosW) / 2, 1 - cosW, (1 - cosW) / 2)
+            (na0, na1, na2) = (1 + alpha, -2 * cosW, 1 - alpha)
         case .peak:
             let alpha = sinW / (2 * 1.0) // Q of 1: about an octave and a half wide
             (nb0, nb1, nb2) = (1 + alpha * a, -2 * cosW, 1 - alpha * a)
@@ -164,6 +175,10 @@ nonisolated private final class TapContext {
     private var isFloat = true
     private var filters: [Biquad] = []
     private var version = -1
+    /// How far karaoke is turned on, 0 to 1, moved gradually so switching doesn't click.
+    private var karaokeMix: Float = 0
+    /// Two steep low-pass filters in a row, to keep the bass (also in the middle) when the voice is removed.
+    private var bassFilters: [Biquad] = []
     private var isFlat = true
     /// Turned down before boosting, so loud songs don't distort.
     private var preamp: Float = 1
@@ -172,8 +187,46 @@ nonisolated private final class TapContext {
         sampleRate = format.mSampleRate > 0 ? format.mSampleRate : 44_100
         channels = max(Int(format.mChannelsPerFrame), 1)
         interleaved = format.mFormatFlags & kAudioFormatFlagIsNonInterleaved == 0
+        bassFilters = []
         isFloat = format.mFormatFlags & kAudioFormatFlagIsFloat != 0 && format.mBitsPerChannel == 32
         version = -1
+    }
+
+    /// Studio recordings put the lead voice in the middle, equally in both speakers, so
+    /// left minus right cancels it, while instruments panned to the sides stay.
+    /// The bass is also in the middle, so it's filtered out first and added back.
+    private func removeVocalsIfNeeded(_ list: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
+        let target: Float = EqualizerState.shared.karaoke && channels == 2 ? 1 : 0
+        guard target > 0 || karaokeMix > 0 else { return }
+        let buffers = UnsafeMutableAudioBufferListPointer(list)
+        let left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, stride: Int
+        if interleaved {
+            guard let data = buffers.first?.mData?.assumingMemoryBound(to: Float.self) else { return }
+            (left, right, stride) = (data, data + 1, 2)
+        } else {
+            guard buffers.count >= 2, let l = buffers[0].mData?.assumingMemoryBound(to: Float.self),
+                  let r = buffers[1].mData?.assumingMemoryBound(to: Float.self) else { return }
+            (left, right, stride) = (l, r, 1)
+        }
+        if bassFilters.isEmpty {
+            // Bass below about 120 Hz, falling off steeply so the voice doesn't come back through it.
+            bassFilters = (0..<2).map { _ in
+                var filter = Biquad(channels: 1)
+                filter.set(.lowPass, frequency: 120, gain: 0, sampleRate: sampleRate)
+                return filter
+            }
+        }
+        let step: Float = 1 / Float(sampleRate * 0.3) // fades in or out over 0.3 seconds
+        for i in 0..<frames {
+            let l = left[i * stride], r = right[i * stride]
+            var bass = (l + r) * 0.5
+            for f in bassFilters.indices { bass = bassFilters[f].run(bass, channel: 0) }
+            // Left minus right: whatever is equally in both, the voice, cancels out.
+            let side = (l - r) * 0.5 * 1.4
+            karaokeMix += karaokeMix < target ? min(step, target - karaokeMix) : -min(step, karaokeMix - target)
+            left[i * stride] = l + (bass + side - l) * karaokeMix
+            right[i * stride] = r + (bass - side - r) * karaokeMix
+        }
     }
 
     private func updateIfNeeded() {
@@ -194,6 +247,7 @@ nonisolated private final class TapContext {
     func process(_ list: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
         guard isFloat, frames > 0 else { return }
         updateIfNeeded()
+        removeVocalsIfNeeded(list, frames: frames)
         guard !isFlat else { return }
         let buffers = UnsafeMutableAudioBufferListPointer(list)
         for (bufferIndex, buffer) in buffers.enumerated() {

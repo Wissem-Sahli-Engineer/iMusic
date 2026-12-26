@@ -298,6 +298,8 @@ struct TrackMenu: View {
     var body: some View {
         Button("Play Next") { PlayerManager.shared.playNext(track) }
         Button("Play Last") { PlayerManager.shared.playLast(track) }
+        Button("Start Radio") { PlayerManager.shared.startRadio(from: track) }
+        Button("Share Song…") { ShareCenter.shared.share(track) }
         if track.hasArtist {
             Divider()
             Button("Go to Artist") { Navigator.shared.open(.artist(track.displayArtist)) }
@@ -331,7 +333,8 @@ struct PlaylistPage: View {
                         subtitle: summary(playlist.tracks), tracks: playlist.tracks,
                         covers: playlist.coverImages,
                         photo: playlist.coverPhoto,
-                        onEdit: { store.customizing = id }
+                        onEdit: { store.customizing = id },
+                        canDownloadAll: true
                     )
                     if playlist.tracks.isEmpty {
                         ContentUnavailableView("No Songs Yet", systemImage: "music.note.list",

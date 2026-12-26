@@ -249,8 +249,10 @@ extension YouTubeService {
 
     /// Runs yt-dlp off the main thread and returns what it printed.
     nonisolated static func runYTDLP(_ arguments: [String]) async throws -> String {
-        let executable = try ytDLPPath()
-        return try await Task.detached { try runSync(executable, arguments) }.value
+        try await ServiceStatus.track(.youtube) {
+            let executable = try ytDLPPath()
+            return try await Task.detached { try runSync(executable, arguments) }.value
+        }
     }
 
     /// Runs a program and waits for it. Call from a background thread.

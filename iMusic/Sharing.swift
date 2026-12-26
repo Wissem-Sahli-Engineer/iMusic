@@ -236,8 +236,6 @@ struct SongShareCard: View {
     private var ink: Color { style == .classic ? .black : .white }
 
     var body: some View {
-        ZStack {
-            CardBackground(cover: cover, style: style)
             VStack(alignment: .leading, spacing: 0) {
                 Spacer(minLength: 0)
                 CardCover(cover: cover, size: lyric == nil ? 760 : 520)
@@ -262,7 +260,10 @@ struct SongShareCard: View {
                 Signature(style: style)
             }
             .padding(90)
-        }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            // A background, so the oversized blurred cover can't push the layout sideways.
+            .background { CardBackground(cover: cover, style: style) }
+            .clipped()
     }
 }
 
@@ -274,8 +275,6 @@ struct StatsShareCard: View {
     private var ink: Color { style == .classic ? .black : .white }
 
     var body: some View {
-        ZStack {
-            CardBackground(cover: cover, style: style)
             VStack(alignment: .leading, spacing: 0) {
                 Text("MY \(summary.period.title.uppercased()) IN MUSIC")
                     .font(.system(size: 34, weight: .heavy)).opacity(0.8)
@@ -302,7 +301,9 @@ struct StatsShareCard: View {
             }
             .foregroundStyle(ink)
             .padding(90)
-        }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background { CardBackground(cover: cover, style: style) }
+            .clipped()
     }
 
     private func column(_ title: String, _ names: [String]) -> some View {

@@ -9,6 +9,8 @@ extension Color {
 struct Artwork: View {
     let urlString: String?
     var cornerRadius: CGFloat = 8
+    /// Covers that failed while offline load again when the connection is back.
+    @ObservedObject private var connection = Connectivity.shared
 
     var body: some View {
         Color.clear
@@ -22,6 +24,7 @@ struct Artwork: View {
                             .overlay { Image(systemName: "music.note").foregroundStyle(.secondary) }
                     }
                 }
+                .id(connection.reconnects)
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay {
@@ -246,16 +249,25 @@ struct DownloadButton: View {
                 }
                 .help("Download failed: \(message). Click to try again.")
                 .accessibilityLabel("Download failed. Try again")
+            case nil where downloads.isQueued(track):
+                Button { downloads.cancelQueued([track]) } label: {
+                    Image(systemName: "clock").foregroundStyle(.secondary)
+                }
+                .help("Waiting to download. Click to skip this song.")
+                .accessibilityLabel("Waiting to download \(track.displayName). Skip")
             case nil:
                 Button { downloads.download(track) } label: {
                     Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
                 }
-                .help("Download to your Downloads folder")
+                .help("Download to play offline")
                 .accessibilityLabel("Download \(track.displayName)")
             }
         }
         .buttonStyle(.plain)
-        .frame(width: 22)
+        // Same size as the heart beside it, so the two line up everywhere.
+        .font(.system(size: 13))
+        .frame(width: 22, height: 24)
+        .contentShape(Rectangle())
     }
 }
 

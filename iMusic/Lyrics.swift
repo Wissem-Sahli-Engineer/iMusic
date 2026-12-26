@@ -57,8 +57,11 @@ final class LyricsStore: ObservableObject {
               (response as? HTTPURLResponse)?.statusCode == 200,
               let matches = try? JSONDecoder().decode([Match].self, from: data) else {
             states[track.id] = .failed
+            let error: Error = if case .failure(let error) = result { error } else { URLError(.badServerResponse) }
+            ServiceStatus.report(.lyrics, error: error)
             return
         }
+        ServiceStatus.report(.lyrics, error: nil)
         states[track.id] = track.source == .youtube ? Self.bestForYouTube(matches, for: track)
                                                     : Self.best(matches, for: track)
 
@@ -230,17 +233,31 @@ struct CurrentLyric: View {
     let track: Track?
     @ObservedObject var progress: PlaybackProgress
     @ObservedObject private var store = LyricsStore.shared
+    @ObservedObject private var translator = LyricsTranslator.shared
+    @ObservedObject private var connection = Connectivity.shared
+    // Watched so the line updates when translation is switched on or off.
+    @AppStorage("translateLyrics") private var translates = false
+    @AppStorage("lyricsLanguage") private var language = ""
 
     var body: some View {
         ZStack {
             if let line {
-                Text(line.text.isEmpty ? "♪" : line.text)
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .multilineTextAlignment(.center)
-                    .id(line.id)
-                    .transition(.push(from: .bottom).combined(with: .opacity))
+                VStack(spacing: 1) {
+                    Text(line.text.isEmpty ? "♪" : line.text)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(translatedLine == nil ? 2 : 1)
+                        .minimumScaleFactor(0.8)
+                    if let translatedLine {
+                        Text(translatedLine)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .id(line.id)
+                .transition(.push(from: .bottom).combined(with: .opacity))
             } else {
                 Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
             }
@@ -248,9 +265,18 @@ struct CurrentLyric: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .animation(.easeInOut(duration: 0.3), value: line?.id)
-        .task(id: track?.id) {
+        .task(id: "\(track?.id ?? "")|\(connection.reconnects)") {
             if let track { await store.load(track) }
         }
+        .modifier(LyricsTranslationRunner(track: track))
+    }
+
+    /// The translation of the line being sung, when translation is on.
+    private var translatedLine: String? {
+        guard let track, let line, line.id >= 0,
+              case .synced(let lines) = store.states[track.id],
+              let index = lines.firstIndex(where: { $0.id == line.id }) else { return nil }
+        return translator.line(index, of: track)
     }
 
     private var line: LyricsStore.Line? {
@@ -264,7 +290,7 @@ struct CurrentLyric: View {
         switch store.states[track.id] {
         case .loading, nil: return "Finding lyrics…"
         case .instrumental: return "Instrumental"
-        case .failed: return "Couldn’t load lyrics"
+        case .failed: return connection.isOnline ? "Couldn’t load lyrics" : "Lyrics will load when you’re online"
         case .plain: return "No timed lyrics for this song"
         case .notFound, .synced:
             return track.source == .youtube ? "No lyrics found for this YouTube version" : "No lyrics found for this song"

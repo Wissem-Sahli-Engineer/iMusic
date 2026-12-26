@@ -46,7 +46,7 @@ nonisolated struct MusicSpace: Equatable, Sendable {
 /// Settings, shown inside the main window: from the sidebar's Settings button or Command-comma.
 struct SettingsView: View {
     private enum Pane: String, CaseIterable, Identifiable {
-        case general = "General", downloads = "Downloads", storage = "Storage"
+        case general = "General", sound = "Sound", downloads = "Downloads", storage = "Storage"
         var id: Self { self }
     }
 
@@ -67,6 +67,7 @@ struct SettingsView: View {
             Group {
                 switch pane {
                 case .general: GeneralSettings()
+                case .sound: SoundSettings()
                 case .downloads: DownloadSettings()
                 case .storage: StorageSettings()
                 }
@@ -152,6 +153,81 @@ private struct ColorSwatch: View {
     }
 }
 
+/// Equalizer presets, each with what it does to the sound.
+private struct SoundSettings: View {
+    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var player = PlayerManager.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Autoplay", isOn: $player.autoplay)
+            } footer: {
+                footnote("When the songs you picked run out, keep playing songs that sound like the last one. They appear in Up Next.")
+            }
+            Section {
+                EQCurve(gains: settings.equalizer.gains, color: settings.accent.color)
+                    .animation(.easeInOut(duration: 0.3), value: settings.equalizer)
+            }
+            Section {
+                ForEach(EQPreset.allCases) { preset in
+                    Button { settings.equalizer = preset } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: settings.equalizer == preset ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 16))
+                                .foregroundStyle(settings.equalizer == preset ? settings.accent.color : .secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(preset.name).font(.system(size: 13, weight: .medium))
+                                Text(preset.explanation).font(.callout).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(settings.equalizer == preset ? .isSelected : [])
+                }
+            } header: {
+                Text("Equalizer")
+            } footer: {
+                footnote("An equalizer turns some sounds up and others down: bass (low notes like drums) on the left, treble (high notes like cymbals) on the right. Changes are heard right away. Songs playing in the YouTube video player aren't affected.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// Five bars showing how much each range is turned up (above the line) or down (below).
+private struct EQCurve: View {
+    let gains: [Float]
+    let color: Color
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 18) {
+            ForEach(Array(gains.enumerated()), id: \.offset) { index, gain in
+                VStack(spacing: 6) {
+                    GeometryReader { box in
+                        let middle = box.size.height / 2
+                        let height = CGFloat(abs(gain)) / 8 * middle
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(color.gradient)
+                            .frame(height: max(height, 2))
+                            .offset(y: gain >= 0 ? middle - height : middle)
+                        Rectangle().fill(.secondary.opacity(0.4)).frame(height: 1).offset(y: middle)
+                    }
+                    .frame(width: 34, height: 70)
+                    Text(EQPreset.bandNames[index] + " Hz").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .accessibilityElement()
+        .accessibilityLabel("Equalizer curve")
+    }
+}
+
 /// Download quality, each option with what it means for sound and space.
 private struct DownloadSettings: View {
     @ObservedObject private var settings = AppSettings.shared
@@ -203,7 +279,7 @@ private struct StorageSettings: View {
             } header: {
                 Text("Downloads")
             } footer: {
-                footnote("All downloads are saved in Downloads › iMusic. Lower the download quality to fit more songs.")
+                footnote("Downloads are kept in iMusic’s own folder, so clearing your Mac’s Downloads folder doesn’t delete them. Remove songs from the Downloads page. Lower the download quality to fit more songs.")
             }
 
             Section {

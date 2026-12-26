@@ -10,8 +10,11 @@ enum ZadeService {
             URLQueryItem(name: "limit", value: String(limit)),
         ]
         guard let url = components?.url else { return [] }
-        let (data, _) = try await URLSession.shared.data(from: url)
-        let response = try JSONDecoder().decode(ZadeResponse.self, from: data)
+        // Recorded so a message can say when Zade stops working.
+        let response = try await ServiceStatus.track(.zade) {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            return try JSONDecoder().decode(ZadeResponse.self, from: data)
+        }
         return response.data.map(\.track).uniqued()
     }
 }

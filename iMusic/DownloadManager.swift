@@ -4,7 +4,7 @@ import AVFoundation
 import SwiftUI
 import Combine
 
-/// Downloads songs into ~/Downloads/iMusic and remembers them between launches,
+/// Downloads songs into the app's folder (Application Support/iMusic/Downloads) and remembers them between launches,
 /// so they show on the Downloads page and play from the file, even offline.
 /// Works for Zade and Jamendo, which give a direct audio file link.
 /// YouTube songs can't be downloaded.
@@ -29,6 +29,7 @@ final class DownloadManager: ObservableObject {
     @Published private var active: [String: State] = [:]
 
     private init() {
+        Self.moveFromOldFolder()
         let data = UserDefaults.standard.data(forKey: Self.key) ?? Data()
         let saved = (try? JSONDecoder().decode([Saved].self, from: data)) ?? []
         // Forget songs whose file was deleted or moved in Finder.
@@ -43,7 +44,7 @@ final class DownloadManager: ObservableObject {
     }
 
     /// YouTube downloads used to be saved in ~/Music/MusicApp. Moves them into
-    /// ~/Downloads/iMusic, so all downloads are in one folder.
+    /// the downloads folder, so all downloads are in one place.
     private func moveIntoFolder() {
         var moved = false
         for (id, name) in fileNames where name.hasPrefix("/") {
@@ -81,9 +82,51 @@ final class DownloadManager: ObservableObject {
     // MARK: Actions
 
     func download(_ track: Track) {
-        guard Self.canDownload(track), state(of: track) == nil || isFailed(track) else { return }
+        guard canStart(track) else { return }
+        queued.removeAll { $0.id == track.id }
         active[track.id] = .downloading
-        Task {
+        Task { await perform(track) }
+    }
+
+    // MARK: Downloading many songs
+
+    /// Songs waiting their turn, from "Download All". Two download at a time.
+    @Published private(set) var queued: [Track] = []
+    private var running = 0
+
+    private func canStart(_ track: Track) -> Bool {
+        track.source != .file && Self.canDownload(track) && (state(of: track) == nil || isFailed(track))
+    }
+
+    func isQueued(_ track: Track) -> Bool { queued.contains { $0.id == track.id } }
+
+    /// Downloads every song in the list that isn't saved yet, two at a time.
+    func downloadAll(_ tracks: [Track]) {
+        for track in tracks where canStart(track) && !isQueued(track) { queued.append(track) }
+        startQueued()
+    }
+
+    /// Stops songs from this list that haven't started yet. Ones already downloading finish.
+    func cancelQueued(_ tracks: [Track]) {
+        let ids = Set(tracks.map(\.id))
+        queued.removeAll { ids.contains($0.id) }
+    }
+
+    private func startQueued() {
+        while running < 2, !queued.isEmpty {
+            let track = queued.removeFirst()
+            guard canStart(track) else { continue }
+            active[track.id] = .downloading
+            running += 1
+            Task {
+                await perform(track)
+                running -= 1
+                startQueued()
+            }
+        }
+    }
+
+    private func perform(_ track: Track) async {
             do {
                 // Deezer only has 30-second previews, so download the full song from Zade,
                 // or from YouTube when Zade doesn't have it.
@@ -125,7 +168,6 @@ final class DownloadManager: ObservableObject {
             } catch {
                 active[track.id] = .failed(error.localizedDescription)
             }
-        }
     }
 
     /// Saves a Deezer song that Zade doesn't have from its YouTube upload, but keeps the
@@ -273,25 +315,36 @@ final class DownloadManager: ObservableObject {
 
     func hasYouTubeDownload(videoID: String) -> Bool { fileNames["youtube-" + videoID] != nil }
 
-    /// Saved names are relative to ~/Downloads/iMusic; full paths (older YouTube downloads) are kept as is.
+    /// Saved names are relative to the downloads folder; full paths (older YouTube downloads) are kept as is.
     private static func location(of fileName: String) -> URL {
         fileName.hasPrefix("/") ? URL(fileURLWithPath: fileName) : folder.appendingPathComponent(fileName)
     }
 
-    /// Downloads one YouTube video's audio as MP3 into ~/Downloads/iMusic, with the other downloads.
+    /// Downloads one YouTube video's audio as MP3 into the downloads folder, with the other downloads.
     /// Blocks until yt-dlp finishes, so call it from a background task.
     /// `bitrate` is in kbps; pass AppSettings.shared.quality.rawValue.
     nonisolated func downloadYouTube(videoID: String, title: String, bitrate: Int = 320) throws -> URL {
         try Self.runYTDLPDownload(url: "https://www.youtube.com/watch?v=\(videoID)", title: title, bitrate: bitrate)
     }
 
-    /// Downloads any link yt-dlp understands as MP3 into ~/Downloads/iMusic.
+    /// Downloads any link yt-dlp understands as MP3 into the downloads folder.
     /// Blocks until yt-dlp finishes, so call it from a background task.
     nonisolated static func download(url: String, title: String) throws -> URL {
         try runYTDLPDownload(url: url, title: title)
     }
 
     private nonisolated static func runYTDLPDownload(url: String, title: String, bitrate: Int = 320) throws -> URL {
+        do {
+            let file = try runYTDLPDownloadUnchecked(url: url, title: title, bitrate: bitrate)
+            ServiceStatus.report(.youtube, error: nil)
+            return file
+        } catch {
+            ServiceStatus.report(.youtube, error: error)
+            throw error
+        }
+    }
+
+    private nonisolated static func runYTDLPDownloadUnchecked(url: String, title: String, bitrate: Int) throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let safeTitle = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: "_")
         _ = try YouTubeService.runSync(try YouTubeService.ytDLPPath(), [
@@ -363,10 +416,31 @@ final class DownloadManager: ObservableObject {
         return false
     }
 
-    /// ~/Downloads/iMusic
+    /// ~/Library/Application Support/iMusic/Downloads: the app's own folder, so clearing
+    /// the Downloads folder in Finder doesn't delete the songs.
     nonisolated static var folder: URL {
-        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        return downloads.appendingPathComponent("iMusic", isDirectory: true)
+        URL.applicationSupportDirectory.appending(path: "iMusic/Downloads", directoryHint: .isDirectory)
+    }
+
+    /// Where downloads were saved before.
+    nonisolated private static var oldFolder: URL {
+        URL.downloadsDirectory.appending(path: "iMusic", directoryHint: .isDirectory)
+    }
+
+    /// Moves songs (and their lyrics) from ~/Downloads/iMusic into the app's folder, once.
+    /// Saved names are relative to the folder, so nothing else has to change.
+    private static func moveFromOldFolder() {
+        let files = FileManager.default
+        guard let items = try? files.contentsOfDirectory(at: oldFolder, includingPropertiesForKeys: nil) else { return }
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+        for item in items where item.lastPathComponent != ".DS_Store" {
+            let target = folder.appending(path: item.lastPathComponent)
+            guard !files.fileExists(atPath: target.path) else { continue }
+            try? files.moveItem(at: item, to: target)
+        }
+        // Remove the old folder if nothing of the person's own is left in it.
+        let left = (try? files.contentsOfDirectory(atPath: oldFolder.path))?.filter { $0 != ".DS_Store" } ?? []
+        if left.isEmpty { try? files.removeItem(at: oldFolder) }
     }
 
     /// A free file name in the folder, adding " 2", " 3"… if the name is taken.
@@ -428,7 +502,7 @@ final class DownloadManager: ObservableObject {
     }
 }
 
-/// Songs saved to ~/Downloads/iMusic. They play from the file, so they work offline.
+/// Songs saved in the app's downloads folder. They play from the file, so they work offline.
 struct DownloadsPage: View {
     @ObservedObject private var downloads = DownloadManager.shared
 
@@ -442,7 +516,7 @@ struct DownloadsPage: View {
                     subtitle: downloads.tracks.count == 1 ? "1 song" : "\(downloads.tracks.count) songs",
                     tracks: downloads.tracks
                 )
-                Button("Open Downloads Folder", systemImage: "folder") { downloads.openFolder() }
+                Button("Show Files in Finder", systemImage: "folder") { downloads.openFolder() }
                 if downloads.tracks.isEmpty {
                     ContentUnavailableView("No Downloads Yet", systemImage: "arrow.down.circle",
                                            description: Text("Click the download arrow next to a song to save it here."))

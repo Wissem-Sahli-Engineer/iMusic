@@ -13,8 +13,10 @@ enum DeezerService {
             URLQueryItem(name: "limit", value: String(limit)),
         ]
         guard let url = components?.url else { return [] }
-        let (data, _) = try await URLSession.shared.data(from: url)
-        let response = try JSONDecoder().decode(Response.self, from: data)
+        let response = try await ServiceStatus.track(.deezer) {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            return try JSONDecoder().decode(Response.self, from: data)
+        }
         return response.data.data.filter { $0.readable ?? true }.map(\.track)
     }
 

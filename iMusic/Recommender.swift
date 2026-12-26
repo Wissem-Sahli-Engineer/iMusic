@@ -123,7 +123,16 @@ final class Recommender: ObservableObject {
         let because: BecauseShelf?
     }
 
+    private var reconnected: AnyCancellable?
+
     private init() {
+        // Back online after a failed refresh: try again by itself.
+        reconnected = Connectivity.shared.$reconnects.dropFirst().sink { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.status == .failed else { return }
+                await self.refresh()
+            }
+        }
         if let data = UserDefaults.standard.data(forKey: "forYou"),
            let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             forYou = saved.tracks
@@ -375,7 +384,9 @@ final class Recommender: ObservableObject {
 
     /// "Believer (Live)" → "believer"
     static func base(_ title: String) -> String {
-        let cut = title.firstIndex { $0 == "(" || $0 == "[" || $0 == "-" } ?? title.endIndex
+        var cut = title.firstIndex { $0 == "(" || $0 == "[" } ?? title.endIndex
+        // "Song - Remastered 2011", but not "Anti-Hero".
+        if let dash = title.range(of: " - "), dash.lowerBound < cut { cut = dash.lowerBound }
         return title[..<cut].trimmingCharacters(in: .whitespaces).lowercased()
     }
 
@@ -386,13 +397,14 @@ final class Recommender: ObservableObject {
 
     private static func isAlternateVersion(_ title: String) -> Bool {
         let lower = title.lowercased()
-        return ["remix", "live", "karaoke", "instrumental", "sped up", "slowed", "8d audio", "acapella"].contains(lower.contains)
+        return ["remix", "live", "karaoke", "instrumental", "sped up", "slowed", "8d audio", "acapella"].contains { lower.contains($0) }
     }
 }
 
 /// "For You" and "Because you liked …" at the top of Home.
 struct RecommendationShelves: View {
     @ObservedObject private var recommender = Recommender.shared
+    @ObservedObject private var connection = Connectivity.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
@@ -416,7 +428,7 @@ struct RecommendationShelves: View {
             Spacer()
             if case .working = recommender.status {
                 ProgressView().controlSize(.small)
-            } else if recommender.status != .needsListening {
+            } else if recommender.status != .needsListening, connection.isOnline {
                 Button { Task { await recommender.refresh() } } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -429,16 +441,22 @@ struct RecommendationShelves: View {
     }
 
     private var subtitle: String {
-        switch recommender.status {
+        if !connection.isOnline {
+            return recommender.forYou.isEmpty ? "You’re offline. Picks for you will appear when you’re back online."
+                                              : "You’re offline. New picks will load when you’re back online."
+        }
+        return switch recommender.status {
         case .working(let step): step
-        case .failed: "Couldn’t make picks right now. Check your internet connection and try again."
+        case .failed: "Couldn’t make picks right now. Click ↻ to try again."
         case .needsListening: "Play and like a few songs, and picks made for you will appear here."
         default: "New every day, from what you play and like, and how it sounds."
         }
     }
 
     @ViewBuilder private var content: some View {
-        if !recommender.forYou.isEmpty {
+        if recommender.forYou.isEmpty, !connection.isOnline {
+            OfflineShelf()
+        } else if !recommender.forYou.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 18) {
                     ForEach(recommender.forYou) { TrackCard(track: $0, tracks: recommender.forYou) }
