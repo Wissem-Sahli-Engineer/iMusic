@@ -53,13 +53,17 @@ struct TrackCard: View {
 
     private var isCurrent: Bool { player.currentTrack?.id == track.id }
 
+    /// One click plays (or pauses the song already playing); a double click opens its lyrics.
+    private func play() {
+        if isCurrent { player.togglePlayPause() } else { player.play(track, in: tracks) }
+    }
+
     var body: some View {
-        Button { LyricsScreen.shared.open(track, in: tracks) } label: {
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
                 Artwork(urlString: track.image, cornerRadius: 10)
                     .overlay(alignment: .bottomLeading) {
                         if hovering || isCurrent {
-                            Image(systemName: isCurrent ? "quote.bubble.fill" : "play.fill")
+                            Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(width: 34, height: 34)
@@ -78,8 +82,11 @@ struct TrackCard: View {
             }
             .frame(width: 168)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        .onTapGesture(count: 2) { LyricsScreen.shared.open(track, in: tracks) }
+        .onTapGesture(perform: play)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { play() }
+        .accessibilityAction(named: "Show Lyrics") { LyricsScreen.shared.open(track, in: tracks) }
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
         .contextMenu {

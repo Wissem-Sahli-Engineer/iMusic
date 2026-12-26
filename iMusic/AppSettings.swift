@@ -26,7 +26,7 @@ final class AppSettings: ObservableObject {
 
     private init() {
         appearance = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
-        classicCovers = defaults.bool(forKey: "classicCovers")
+        classicCovers = defaults.object(forKey: "classicCovers") as? Bool ?? true
         accent = AccentChoice(rawValue: defaults.string(forKey: "accentColor") ?? "") ?? .pink
         quality = AudioQuality(rawValue: defaults.integer(forKey: "downloadQuality")) ?? .high
         windowSize = WindowSize(rawValue: defaults.string(forKey: "windowSize") ?? "") ?? .standard

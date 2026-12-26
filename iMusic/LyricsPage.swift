@@ -34,7 +34,10 @@ struct LyricsPage: View {
                     }
                     .lineLimit(2)
                     Spacer(minLength: 8)
-                    if let track = player.currentTrack { LikeButton(track: track) }
+                    if let track = player.currentTrack {
+                        LikeButton(track: track)
+                        if track.source != .file, DownloadManager.canDownload(track) { DownloadButton(track: track) }
+                    }
                 }
                 .frame(maxWidth: 300)
             }

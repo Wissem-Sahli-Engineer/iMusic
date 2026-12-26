@@ -101,13 +101,8 @@ struct PersonalShelves: View {
         if !history.entries.isEmpty {
             SongShelf(title: "Recently Played", tracks: history.recent)
                 .contextMenu { Button("Clear Play History", role: .destructive) { history.clear() } }
-                .task(id: history.topArtists.first) { await findMore() }
             if history.mostPlayed.count > 1 { SongShelf(title: "Most Played", tracks: history.mostPlayed) }
-            if let more {
-                SongShelf(title: "More from \(more.artist)", tracks: more.tracks) {
-                    Navigator.shared.open(.artist(more.artist))
-                }
-            }
+            // "More from <artist>" is hidden for now.
         }
     }
 

@@ -14,7 +14,7 @@ final class DownloadManager: ObservableObject {
 
     enum DownloadError: LocalizedError {
         case onlyPreview
-        var errorDescription: String? { "Only a 30-second preview of this song is available" }
+        var errorDescription: String? { "Only a 30-second preview of this song was found (not on Zade or YouTube)" }
     }
 
     enum State: Equatable {
@@ -85,11 +85,13 @@ final class DownloadManager: ObservableObject {
         active[track.id] = .downloading
         Task {
             do {
-                // Deezer only has 30-second previews, so download the full song from Zade.
+                // Deezer only has 30-second previews, so download the full song from Zade,
+                // or from YouTube when Zade doesn't have it.
                 var link = track.audio
                 if track.source == .deezer {
                     guard let full = await DeezerService.fullVersionURL(of: track) else {
-                        throw DownloadError.onlyPreview
+                        try await downloadFromYouTube(track)
+                        return
                     }
                     link = full
                 }
@@ -124,6 +126,23 @@ final class DownloadManager: ObservableObject {
                 active[track.id] = .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// Saves a Deezer song that Zade doesn't have from its YouTube upload, but keeps the
+    /// Deezer title, artist, album, cover and lyrics, written into the MP3 as well.
+    private func downloadFromYouTube(_ track: Track) async throws {
+        guard let video = await DeezerService.youtubeVersion(of: track) else { throw DownloadError.onlyPreview }
+        let bitrate = AppSettings.shared.quality.rawValue
+        let name = "\(track.displayArtist) - \(track.displayName)"
+        let file = try await Task.detached {
+            try self.downloadYouTube(videoID: video.id, title: name, bitrate: bitrate)
+        }.value
+        fileNames[track.id] = file.lastPathComponent
+        let lyrics = await LyricsStore.shared.lyricsForDownload(track)
+        await finishYouTubeDownload(track, lyrics: lyrics)
+        active[track.id] = nil
+        tracks.insert(track, at: 0)
+        save()
     }
 
     /// Deletes the file (to the Trash) and removes the song from Downloads.

@@ -48,6 +48,34 @@ enum DeezerService {
         return true
     }
 
+    // MARK: Full version from YouTube
+
+    /// YouTube videos already found for Deezer songs, keyed by track ID.
+    @MainActor private static var youtubeVersions: [String: YouTubeCandidate] = [:]
+
+    /// For songs Zade doesn't have: the YouTube upload of the same song, found with yt-dlp.
+    /// It must mention the title, be the same version (no live or remix unless the song is one)
+    /// and last within 15 seconds of the Deezer song; the closest length wins.
+    @MainActor static func youtubeVersion(of track: Track) async -> YouTubeCandidate? {
+        if let known = youtubeVersions[track.id] { return known }
+        let title = baseTitle(track.displayName)
+        guard !title.isEmpty,
+              let candidates = try? await YouTubeService.searchCandidates(query: "\(track.displayArtist) \(title)")
+        else { return nil }
+        let name = track.displayName.lowercased()
+        let versions = ["remix", "live", "acoustic", "instrumental", "cover", "slowed", "reverb", "sped", "karaoke", "8d"]
+        let fits = candidates.filter { video in
+            let upload = video.title.lowercased()
+            guard upload.contains(title), versions.allSatisfy({ !upload.contains($0) || name.contains($0) })
+            else { return false }
+            guard let wanted = track.duration else { return true }
+            return abs(video.duration - wanted) <= 15
+        }
+        let best = fits.min { abs($0.duration - (track.duration ?? 0)) < abs($1.duration - (track.duration ?? 0)) }
+        if let best { youtubeVersions[track.id] = best }
+        return best
+    }
+
     // MARK: Identifying YouTube downloads
 
     /// The real song behind a YouTube upload, for its title, artist, album and cover.

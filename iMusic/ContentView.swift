@@ -28,7 +28,7 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $page) {
+            List(selection: sidebarSelection) {
                 Label("YouTube", systemImage: "play.rectangle").tag(Page.youtube)
                 Label("Home", systemImage: "house").tag(Page.home)
                 Section("Library") {
@@ -160,6 +160,18 @@ struct ContentView: View {
         Binding { playlists.deleting != nil } set: { if !$0 { playlists.deleting = nil } }
     }
 
+    /// While the lyrics cover the window nothing is highlighted, so clicking any row,
+    /// even the page underneath (say Home), closes the lyrics like a back button.
+    private var sidebarSelection: Binding<Page?> {
+        Binding {
+            lyrics.isOpen ? nil : page
+        } set: { newPage in
+            guard let newPage else { return }
+            lyrics.isOpen = false
+            page = newPage
+        }
+    }
+
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -169,12 +181,12 @@ struct ContentView: View {
                 .onReceive(Shortcuts.search) { isSearchFocused = true }
                 .onSubmit(submitSearch)
             if !query.isEmpty {
-                Button(action: submitSearch) {
-                    Image(systemName: "arrow.right.circle.fill").foregroundStyle(Color.musicAccent)
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
-                .help("Search")
-                .accessibilityLabel("Search songs")
+                .help("Clear")
+                .accessibilityLabel("Clear search")
             }
         }
         .font(.system(size: 13))

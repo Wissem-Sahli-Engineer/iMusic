@@ -181,11 +181,18 @@ final class PlayerManager: ObservableObject {
             youtube.stop()
             player.pause()
             Task {
-                let full = await DeezerService.fullVersionURL(of: track)
+                var full = await DeezerService.fullVersionURL(of: track).flatMap(URL.init(string:))
+                // Not on Zade: fetch the song's YouTube upload with yt-dlp (takes a few seconds).
+                if full == nil, currentTrack?.id == track.id {
+                    nowPlaying = "\(track.displayName) (Loading…)"
+                    if let video = await DeezerService.youtubeVersion(of: track) {
+                        full = try? await YouTubeService.previewFile(for: video.id)
+                    }
+                }
                 // The person may have picked another song while this was looking.
                 guard currentTrack?.id == track.id else { return }
-                if full == nil { nowPlaying = "\(track.displayName) (Preview)" }
-                guard let url = URL(string: full ?? track.audio) else { return }
+                nowPlaying = full == nil ? "\(track.displayName) (Preview)" : track.displayName
+                guard let url = full ?? URL(string: track.audio) else { return }
                 player.replaceCurrentItem(with: AVPlayerItem(url: url))
                 player.play()
             }

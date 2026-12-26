@@ -45,7 +45,12 @@ struct NowPlayingBar: View {
             }
 
             HStack(spacing: 4) {
-                if let track = player.currentTrack { LikeButton(track: track) }
+                if let track = player.currentTrack {
+                    LikeButton(track: track)
+                    if track.source != .file, !player.isPreview, DownloadManager.canDownload(track) {
+                        DownloadButton(track: track)
+                    }
+                }
                 Button(action: toggleLyrics) {
                     Image(systemName: lyrics.isOpen ? "quote.bubble.fill" : "quote.bubble").font(.system(size: 13))
                         .foregroundStyle(lyrics.isOpen ? Color.musicAccent : .secondary)
