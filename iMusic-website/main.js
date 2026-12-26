@@ -1,5 +1,5 @@
 /* Paste the real addresses here. Until then the buttons answer "Coming soon". */
-const LINKS = { download: '', github: '' };
+const LINKS = { download: '', github: 'https://github.com/Wissem-Sahli-Engineer/iMusic' };
 /* The choices under Settings > General > App Color. */
 const COLORS = [['Pink', '#fa2e54'], ['Red', '#eb3333'], ['Orange', '#ff9500'], ['Yellow', '#f2b800'], ['Green', '#33bf59'], ['Mint', '#00c7be'], ['Teal', '#30b0c7'], ['Blue', '#007aff'], ['Indigo', '#5856d6'], ['Purple', '#af52de'], ['Graphite', '#8e8e93']];
 
