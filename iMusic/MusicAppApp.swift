@@ -9,6 +9,7 @@ struct MusicAppApp: App {
         NowPlayingCenter.shared.start()
         PlayHistory.shared.start()
         Shortcuts.start()
+        Updater.shared.start()
     }
 
     var body: some Scene {
@@ -21,6 +22,7 @@ struct MusicAppApp: App {
                 Button("New Playlist…") { PlaylistStore.shared.startNew() }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
             }
+            CommandGroup(after: .appInfo) { UpdateMenuItem() }
             // Settings open inside the main window rather than in a window of their own.
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { NotificationCenter.default.post(name: .showSettings, object: nil) }

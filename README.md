@@ -14,13 +14,14 @@ A music player for Mac, written in SwiftUI. It plays the music files you own, sh
 - **Mini player:** a small floating player that appears when the main window is hidden.
 - **Menu bar and media keys:** control the music from the menu bar, Control Center or your keyboard.
 - **Crossfade and sleep timer**
+- **Automatic updates:** iMusic looks for a new version once a day and installs it when you quit. You can turn this off in Settings.
 - **Your look:** light or dark mode, 11 app colors and four window sizes.
 
 ![The mini player](screenshots/mini-player.png)
 
 ## Install
 
-You need macOS 26.7.3 or later.
+You need macOS 14 Sonoma or later. Lyrics translation needs macOS 15, and the glass look needs macOS 26.
 
 1. Download the `.dmg` file from the [Releases page](https://github.com/Wissem-Sahli-Engineer/iMusic/releases).
 2. Open it and drag **iMusic** onto **Applications**.

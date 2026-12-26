@@ -122,6 +122,8 @@ private struct GeneralSettings: View {
             } footer: {
                 footnote(settings.windowSize.explanation + " You can still drag the window's edges to any size.")
             }
+
+            UpdateSettings()
         }
         .formStyle(.grouped)
     }

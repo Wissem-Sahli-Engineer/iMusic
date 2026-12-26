@@ -91,7 +91,7 @@ struct NowPlayingBar: View {
         .frame(height: 64)
         .frame(maxWidth: 780)
         .background(.background.opacity(0.55), in: Capsule())
-        .glassEffect(.regular, in: Capsule())
+        .glassBackground(in: Capsule())
         .padding(.horizontal, 20)
         .padding(.bottom, 14)
     }

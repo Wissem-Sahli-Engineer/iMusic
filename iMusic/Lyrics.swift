@@ -268,7 +268,7 @@ struct CurrentLyric: View {
         .task(id: "\(track?.id ?? "")|\(connection.reconnects)") {
             if let track { await store.load(track) }
         }
-        .modifier(LyricsTranslationRunner(track: track))
+        .translatesLyrics(of: track)
     }
 
     /// The translation of the line being sung, when translation is on.

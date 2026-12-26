@@ -191,7 +191,7 @@ private struct CardBackground: View {
                 LinearGradient(colors: [.black.opacity(0.15), .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
             }
         case .color:
-            LinearGradient(colors: [Color.musicAccent, Color.musicAccent.mix(with: .black, by: 0.45)],
+            LinearGradient(colors: [Color.musicAccent, Color.musicAccent.darkened(by: 0.45)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
         case .classic:
             Color.white

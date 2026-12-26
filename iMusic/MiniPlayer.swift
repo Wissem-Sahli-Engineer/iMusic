@@ -81,6 +81,22 @@ final class MiniPlayerController: ObservableObject {
         }
     }
 
+    // MARK: Dragging, before macOS 15
+
+    /// Where the panel and the pointer were when a drag began.
+    private var dragStart: (panel: NSPoint, pointer: NSPoint)?
+
+    func dragMoved() {
+        guard let panel else { return }
+        let pointer = NSEvent.mouseLocation
+        let start = dragStart ?? (panel.frame.origin, pointer)
+        dragStart = start
+        panel.setFrameOrigin(NSPoint(x: start.panel.x + pointer.x - start.pointer.x,
+                                     y: start.panel.y + pointer.y - start.pointer.y))
+    }
+
+    func dragEnded() { dragStart = nil }
+
     // MARK: Panel
 
     private func show() {
@@ -150,8 +166,8 @@ struct MiniPlayerView: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .gesture(WindowDragGesture())
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .dragsMiniPlayer()
+        .glassBackground(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .tint(.musicAccent)
     }
 

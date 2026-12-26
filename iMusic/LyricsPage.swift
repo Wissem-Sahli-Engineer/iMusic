@@ -67,7 +67,7 @@ struct LyricsPage: View {
                 }
             }
             KaraokeButton()
-            TranslateButton()
+            if #available(macOS 15, *) { TranslateButton() }
             Button { LyricsScreen.shared.isOpen = false } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .semibold))
@@ -129,7 +129,7 @@ struct FullLyrics: View {
             .task(id: "\(track?.id ?? "")|\(connection.reconnects)") {
                 if let track { await store.load(track) }
             }
-            .modifier(LyricsTranslationRunner(track: track))
+            .translatesLyrics(of: track)
     }
 
     private var key: String? { track.map { LyricsTranslator.key($0, language) } }
@@ -352,6 +352,7 @@ final class LyricsTranslator: ObservableObject {
     func finish(_ key: String, _ result: Result) { results[key] = result }
 
     /// Translates every non-empty line in one batch, so the framework sees the whole song.
+    @available(macOS 15, *)
     func translate(_ lines: [String], key: String, source: Locale.Language?, target: Locale.Language,
                    using session: TranslationSession) async {
         if let source, source.languageCode == target.languageCode {
@@ -412,6 +413,7 @@ struct TranslateButton: View {
 
 /// Translates the lyrics of a song whenever a view showing them is on screen, with translation on.
 /// Used by the lyrics page and the mini player; whichever starts first does the work for both.
+@available(macOS 15, *)
 struct LyricsTranslationRunner: ViewModifier {
     let track: Track?
     @ObservedObject private var store = LyricsStore.shared
