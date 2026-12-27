@@ -74,9 +74,18 @@ final class YouTubeSearchModel: ObservableObject {
             defer { downloadingID = nil }
             let manager = DownloadManager.shared
             let bitrate = AppSettings.shared.quality.rawValue
-            let result = await Task.detached {
-                Result { try manager.downloadYouTube(videoID: candidate.id, title: "\(names.artist) - \(names.song)", bitrate: bitrate) }
-            }.value
+            // Downloads yt-dlp the first time; a failure shows up in the result below.
+            _ = try? await ToolInstaller.shared.ytDLP()
+            let result: Result<URL, Error>
+            do {
+                result = .success(try await YouTubeService.retryingAfterUpdate {
+                    try await Task.detached {
+                        try manager.downloadYouTube(videoID: candidate.id, title: "\(names.artist) - \(names.song)", bitrate: bitrate)
+                    }.value
+                })
+            } catch {
+                result = .failure(error)
+            }
             switch result {
             case .success(let file):
                 let saved = manager.addYouTubeDownload(candidate, file: file)

@@ -22,8 +22,12 @@ mkdir -p build "$work/dmg"
 ditto "$app" "$work/dmg/iMusic.app"
 ln -s /Applications "$work/dmg/Applications"
 # How the window looks in Finder: its size, big icons and the arrow behind them.
-cp scripts/dmg/background.tiff "$work/dmg/.background.tiff"
+# window.DS_Store looks for this name. Version 1.0 used another one, so an old disk that is still
+# open cannot lend its picture to this window.
+cp scripts/dmg/background.tiff "$work/dmg/.guide-text.tiff"
 cp scripts/dmg/window.DS_Store "$work/dmg/.DS_Store"
+# The Terminal line in the picture cannot be copied, so it is also in this text file.
+cp "scripts/dmg/Open iMusic.txt" "$work/dmg/"
 hdiutil create -quiet -ov -volname iMusic -srcfolder "$work/dmg" -format UDZO "build/iMusic-$version.dmg"
 echo "Made build/iMusic-$version.dmg"
 

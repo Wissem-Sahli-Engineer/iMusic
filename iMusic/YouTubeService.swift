@@ -164,22 +164,51 @@ nonisolated struct YouTubeCandidate: Identifiable, Hashable, Sendable {
     }
 }
 
-enum YTDLPError: LocalizedError {
+nonisolated enum YTDLPError: LocalizedError {
     case notInstalled
     case failed(String)
+    /// Only this video can't be used (private, removed, age-restricted…). YouTube itself works,
+    /// so this never counts as YouTube being down, and updating yt-dlp wouldn't help.
+    case videoProblem(String)
 
     var errorDescription: String? {
         switch self {
-        case .notInstalled: "yt-dlp is not installed. Run: brew install yt-dlp ffmpeg"
+        case .notInstalled: "YouTube isn’t set up yet. Check your internet connection and try again."
         case .failed(let message): "yt-dlp failed: \(message)"
+        case .videoProblem(let reason): reason
         }
+    }
+
+    /// Turns yt-dlp's error about one video into a plain reason, or returns the error as it was.
+    static func classify(_ error: Error) -> Error {
+        guard case YTDLPError.failed(let message) = error else { return error }
+        let lower = message.lowercased()
+        // "Sign in to confirm you're not a bot" is YouTube blocking yt-dlp: a real outage, kept as is.
+        if lower.contains("not a bot") { return error }
+        let reasons: [(words: [String], reason: String)] = [
+            (["private video", "video is private"], "This video is private."),
+            (["confirm your age", "age-restricted", "inappropriate for some users"], "YouTube only shows this video to signed-in adults."),
+            (["not available in your country", "blocked it in your country", "geo restrict", "not made this video available in your country"],
+             "This video isn’t available in your country."),
+            (["members-only", "join this channel", "members only"], "This video is only for the channel’s members."),
+            (["premieres in", "live event will begin", "is live", "live stream"], "This is a live stream or premiere, so it can’t be saved yet."),
+            (["copyright", "removed by the uploader", "account associated with this video has been terminated", "video has been removed"],
+             "This video was removed from YouTube."),
+            (["requested format is not available"], "This video has no audio iMusic can play."),
+            (["video unavailable", "this video is not available", "does not exist"], "This video isn’t available."),
+        ]
+        for entry in reasons where entry.words.contains(where: lower.contains) {
+            return YTDLPError.videoProblem(entry.reason)
+        }
+        return error
     }
 }
 
 extension YouTubeService {
     /// Top 5 YouTube results. Only reads metadata; nothing is downloaded.
     nonisolated static func searchCandidates(query: String) async throws -> [YouTubeCandidate] {
-        let output = try await runYTDLP(["ytsearch5:\(query)", "--dump-json", "--flat-playlist", "--no-warnings"])
+        let output = try await runYTDLP(["ytsearch5:\(query)", "--dump-json", "--flat-playlist", "--no-warnings"],
+                                        provesItWorks: false) // searching often still works when songs don't
         // One JSON object per line.
         return output.split(whereSeparator: \.isNewline).compactMap { line in
             guard let entry = try? JSONDecoder().decode(Entry.self, from: Data(line.utf8)) else { return nil }
@@ -187,6 +216,12 @@ extension YouTubeService {
                                     channel: entry.channel ?? entry.uploader ?? "",
                                     duration: Int(entry.duration ?? 0))
         }
+    }
+
+    /// Asks YouTube for the audio of its very first video, without downloading it, to see whether songs work.
+    nonisolated static func checkVideo() async throws {
+        _ = try await runYTDLP(["-f", "bestaudio[ext=m4a]/bestaudio[ext=mp4]", "--simulate", "--no-playlist", "--no-warnings",
+                                "https://www.youtube.com/watch?v=jNQXAC9IVRw"])
     }
 
     /// A direct audio stream link, for previewing without downloading.
@@ -232,8 +267,16 @@ extension YouTubeService {
 
     // MARK: Running yt-dlp
 
-    /// Homebrew's location on Apple Silicon, then on Intel, then whatever the login shell finds.
+    /// iMusic's own copy (see Tools), or Homebrew's if that's all there is.
+    /// Callers make sure it's installed first with `ToolInstaller.shared.ytDLP()`.
     nonisolated static func ytDLPPath() throws -> URL {
+        if Tools.ytDLP.isInstalled { return Tools.ytDLP.path }
+        if let homebrew = homebrewYTDLP() { return homebrew }
+        throw YTDLPError.notInstalled
+    }
+
+    /// Homebrew's yt-dlp on Apple Silicon, then on Intel, then whatever the login shell finds.
+    nonisolated static func homebrewYTDLP() -> URL? {
         for path in ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp"]
         where FileManager.default.isExecutableFile(atPath: path) {
             return URL(fileURLWithPath: path)
@@ -244,23 +287,56 @@ extension YouTubeService {
            !found.isEmpty, FileManager.default.isExecutableFile(atPath: found) {
             return URL(fileURLWithPath: found)
         }
-        throw YTDLPError.notInstalled
+        return nil
+    }
+
+    /// A Deno the person installed themselves, which yt-dlp finds on its own.
+    nonisolated static func systemDeno() -> URL? {
+        ["/opt/homebrew/bin/deno", "/usr/local/bin/deno"]
+            .first(where: FileManager.default.isExecutableFile(atPath:)).map { URL(fileURLWithPath: $0) }
+    }
+
+    /// Arguments added to every yt-dlp run: iMusic's Deno, which YouTube needs, when it's there.
+    /// (A Deno from Homebrew is found by yt-dlp on its own.)
+    nonisolated static func withRuntime(_ arguments: [String]) -> [String] {
+        Tools.deno.isInstalled ? ["--js-runtimes", "deno:\(Tools.deno.path.path)"] + arguments : arguments
     }
 
     /// Runs yt-dlp off the main thread and returns what it printed.
-    nonisolated static func runYTDLP(_ arguments: [String]) async throws -> String {
-        try await ServiceStatus.track(.youtube) {
-            let executable = try ytDLPPath()
-            return try await Task.detached { try runSync(executable, arguments) }.value
+    /// The first time, it downloads yt-dlp.
+    nonisolated static func runYTDLP(_ arguments: [String], provesItWorks: Bool = true) async throws -> String {
+        try await retryingAfterUpdate {
+            try await ServiceStatus.track(.youtube, provesItWorks: provesItWorks) {
+                let executable = try await ToolInstaller.shared.ytDLP()
+                let arguments = withRuntime(arguments)
+                do {
+                    return try await Task.detached { try runSync(executable, arguments) }.value
+                } catch {
+                    throw YTDLPError.classify(error)
+                }
+            }
+        }
+    }
+
+    /// Does something with yt-dlp. If yt-dlp fails and a newer one is out, installs it and tries once more.
+    nonisolated static func retryingAfterUpdate<T>(_ work: () async throws -> T) async throws -> T {
+        let started = Date()
+        do {
+            return try await work()
+        } catch YTDLPError.failed(let message) {
+            guard await ToolInstaller.shared.fixYouTube(started: started) == .updated else { throw YTDLPError.failed(message) }
+            return try await work()
         }
     }
 
     /// Runs a program and waits for it. Call from a background thread.
-    nonisolated static func runSync(_ executable: URL, _ arguments: [String]) throws -> String {
+    /// `onLine` gets each line it prints as it goes, for progress.
+    nonisolated static func runSync(_ executable: URL, _ arguments: [String],
+                                    onLine: (@Sendable (String) -> Void)? = nil) throws -> String {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        // yt-dlp needs ffmpeg and Python from Homebrew, which aren't on an app's PATH.
+        // A Homebrew yt-dlp needs Python (and finds Deno) from Homebrew, which isn't on an app's PATH.
         var environment = ProcessInfo.processInfo.environment
         // Xcode injects debugging libraries through DYLD_* variables; they break Python.
         for key in environment.keys where key.hasPrefix("DYLD_") || key.hasPrefix("__XPC_DYLD_") {
@@ -273,19 +349,65 @@ extension YouTubeService {
         process.standardOutput = output
         process.standardError = errors
         try process.run()
-        // Read stderr alongside stdout so neither pipe fills up and blocks yt-dlp.
-        var errorData = Data()
-        let errorReader = Thread { errorData = errors.fileHandleForReading.readDataToEndOfFile() }
-        errorReader.start()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
+        // Both pipes are read at the same time, so neither fills up and blocks the program.
+        let printed = OutputReader(output.fileHandleForReading, onLine: onLine)
+        let complaints = OutputReader(errors.fileHandleForReading, onLine: onLine)
         process.waitUntilExit()
-        while errorReader.isExecuting { Thread.sleep(forTimeInterval: 0.01) }
+        let data = printed.finish(), errorData = complaints.finish()
 
         guard process.terminationStatus == 0 else {
             let message = String(decoding: errorData, as: UTF8.self)
-                .split(whereSeparator: \.isNewline).last.map(String.init) ?? "exit code \(process.terminationStatus)"
+                .split(whereSeparator: \.isNewline).last { $0.contains("ERROR") }.map(String.init)
+                ?? String(decoding: errorData, as: UTF8.self).split(whereSeparator: \.isNewline).last.map(String.init)
+                ?? "exit code \(process.terminationStatus)"
             throw YTDLPError.failed(message)
         }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// yt-dlp's progress, from lines like "[download]  42.3% of 4.72MiB at 1.1MiB/s".
+    nonisolated static func downloadPercent(in line: String) -> Double? {
+        guard line.contains("[download]"),
+              let match = line.firstMatch(of: /(\d{1,3}(?:\.\d+)?)%/), let value = Double(match.1) else { return nil }
+        return min(value / 100, 1)
+    }
+}
+
+/// Reads a pipe on its own thread until the program closes it, passing on whole lines.
+nonisolated private final class OutputReader: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    private var pending = ""
+    private let thread: Thread
+    private let done = DispatchSemaphore(value: 0)
+
+    init(_ handle: FileHandle, onLine: (@Sendable (String) -> Void)?) {
+        var reader: OutputReader?
+        thread = Thread {
+            while let chunk = try? handle.read(upToCount: 16_384), !chunk.isEmpty {
+                reader?.add(chunk, onLine: onLine)
+            }
+            reader?.done.signal()
+        }
+        reader = self
+        thread.start()
+    }
+
+    private func add(_ chunk: Data, onLine: (@Sendable (String) -> Void)?) {
+        lock.withLock { data.append(chunk) }
+        guard let onLine else { return }
+        // Progress lines end in a carriage return, other lines in a newline.
+        pending += String(decoding: chunk, as: UTF8.self)
+        while let end = pending.firstIndex(where: { $0 == "\n" || $0 == "\r" }) {
+            let line = String(pending[..<end])
+            pending.removeSubrange(...end)
+            if !line.isEmpty { onLine(line) }
+        }
+    }
+
+    /// Waits for the end of the output and returns all of it.
+    func finish() -> Data {
+        done.wait()
+        return lock.withLock { data }
     }
 }

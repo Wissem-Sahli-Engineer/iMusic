@@ -16,6 +16,21 @@ final class NoticeCenter: ObservableObject {
         let message: String
         var actionTitle: String?
         var action: (() -> Void)?
+        /// 0 to 1, shown as a bar under the message.
+        var progress: Double?
+    }
+
+    /// Notices the person closed, and when, so the same problem doesn't pop up again right away.
+    private var closed: [String: Date] = [:]
+
+    /// The person clicked the close button.
+    func close(_ id: String) {
+        closed[id] = .now
+        dismiss(id)
+    }
+
+    func wasClosedRecently(_ id: String) -> Bool {
+        closed[id].map { Date().timeIntervalSince($0) < 30 * 60 } ?? false
     }
 
     @Published private(set) var notices: [Notice] = []
@@ -41,6 +56,8 @@ final class NoticeCenter: ObservableObject {
     }
 
     func dismiss(_ id: String) { notices.removeAll { $0.id == id } }
+
+    func isShowing(_ id: String) -> Bool { notices.contains { $0.id == id } }
 }
 
 /// Keeps track of which music services work. When one stops answering (while the Mac is online),
@@ -54,21 +71,30 @@ final class ServiceStatus: ObservableObject {
 
     @Published private(set) var down: Set<Service> = []
     private var recheck: Task<Void, Never>?
+    /// Failures in a row. One failed request is often a hiccup, so a message needs two.
+    private var streak: [Service: Int] = [:]
+    /// True when iMusic couldn't get the newest yt-dlp, so the message doesn't claim it's up to date.
+    private var fixFailed = false
 
     /// Call from anywhere, including background threads.
-    nonisolated static func report(_ service: Service, error: Error?) {
+    /// `background` is for iMusic's own quiet checks, which never bring a closed message back.
+    nonisolated static func report(_ service: Service, error: Error?, background: Bool = isBackgroundCheck) {
         let message = error.map(Self.describe)
-        Task { @MainActor in shared.update(service, failure: message) }
+        Task { @MainActor in shared.update(service, failure: message, background: background) }
     }
 
     /// Wraps a call: records whether it worked, and passes its result or error on.
-    nonisolated static func track<T>(_ service: Service, _ work: () async throws -> T) async throws -> T {
+    /// `provesItWorks` is false for calls that can succeed while the service is broken.
+    nonisolated static func track<T>(_ service: Service, provesItWorks: Bool = true,
+                                     _ work: () async throws -> T) async throws -> T {
         do {
             let result = try await work()
-            report(service, error: nil)
+            if provesItWorks { report(service, error: nil) }
             return result
         } catch {
-            if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+            if case YTDLPError.videoProblem = error {
+                // Only this video can't be used, which says nothing about YouTube itself.
+            } else if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
                 report(service, error: error)
             }
             throw error
@@ -80,8 +106,9 @@ final class ServiceStatus: ObservableObject {
         return error.localizedDescription
     }
 
-    private func update(_ service: Service, failure: String?) {
+    private func update(_ service: Service, failure: String?, background: Bool) {
         guard let failure else {
+            streak[service] = 0
             if down.remove(service) != nil {
                 NoticeCenter.shared.dismiss(service.rawValue)
                 NoticeCenter.shared.info("\(service.rawValue) is working again", icon: "checkmark.circle")
@@ -90,9 +117,51 @@ final class ServiceStatus: ObservableObject {
         }
         // No internet is shown on its own; it isn't the service's fault.
         guard Connectivity.shared.isOnline, !Connectivity.isOfflineError(failure) else { return }
+        streak[service, default: 0] += 1
+        let isSetup = failure == "notInstalled"
+        if down.contains(service) {
+            // Still broken, and the person just tried to use it again: remind them, once.
+            // iMusic's own checks stay quiet.
+            if !background, !NoticeCenter.shared.isShowing(service.rawValue) {
+                NoticeCenter.shared.show(service == .youtube && !isSetup ? youTubeWaiting : notice(for: service, failure: failure))
+            }
+            return
+        }
+        guard streak[service, default: 0] >= 2 || isSetup else { return }
         down.insert(service)
-        NoticeCenter.shared.show(notice(for: service, failure: failure))
+        // Closed by the person in the last half hour: stay quiet, but keep checking.
+        if !NoticeCenter.shared.wasClosedRecently(service.rawValue) {
+            NoticeCenter.shared.show(notice(for: service, failure: failure))
+        }
+        if service == .youtube, !isSetup { Task { await tryToFixYouTube() } }
         scheduleRecheck()
+    }
+
+    /// YouTube changes often, and a newer yt-dlp is the usual fix. iMusic gets it by itself,
+    /// at most every 6 hours. If that's not it, the problem is on YouTube's side: the message
+    /// says so, and iMusic keeps checking quietly. There's never an update button to press.
+    private func tryToFixYouTube(force: Bool = false) async {
+        let result = await ToolInstaller.shared.fixYouTube(force: force)
+        fixFailed = result == .failed
+        if result == .updated || force { await check(.youtube, background: !force) }
+        if down.contains(.youtube) { showYouTubeWaiting() }
+    }
+
+    /// Updates the message if it's on screen; a closed one stays closed.
+    private func showYouTubeWaiting() {
+        guard NoticeCenter.shared.isShowing(Service.youtube.rawValue) else { return }
+        NoticeCenter.shared.show(youTubeWaiting)
+    }
+
+    private var youTubeWaiting: NoticeCenter.Notice {
+        if fixFailed {
+            return .init(id: Service.youtube.rawValue, kind: .warning, icon: "play.slash", title: "YouTube isn’t working right now",
+                         message: "iMusic couldn’t download the update that may fix it. Check your internet connection and try again. Zade, Deezer and downloads still work.",
+                         actionTitle: "Try Again", action: { Task { await self.tryToFixYouTube(force: true) } })
+        }
+        return .init(id: Service.youtube.rawValue, kind: .warning, icon: "play.slash", title: "YouTube isn’t working right now",
+              message: "iMusic is up to date, so this is most likely a problem on YouTube’s side. iMusic will keep trying by itself. Zade, Deezer and downloads still work.",
+              actionTitle: "Try Again", action: { Task { await self.check(.youtube, background: false) } })
     }
 
     private func notice(for service: Service, failure: String) -> NoticeCenter.Notice {
@@ -101,27 +170,22 @@ final class ServiceStatus: ObservableObject {
         case .zade:
             return .init(id: id, kind: .warning, icon: "exclamationmark.icloud", title: "Zade isn’t working right now",
                          message: "Search, Home and full songs may be missing. Deezer, YouTube and your downloads still work.",
-                         actionTitle: "Check Again", action: { Task { await self.check(.zade) } })
+                         actionTitle: "Check Again", action: { Task { await self.check(.zade, background: false) } })
         case .deezer:
             return .init(id: id, kind: .warning, icon: "exclamationmark.icloud", title: "Deezer isn’t working right now",
                          message: "Some search results and For You picks may be missing. Zade and YouTube still work.",
-                         actionTitle: "Check Again", action: { Task { await self.check(.deezer) } })
+                         actionTitle: "Check Again", action: { Task { await self.check(.deezer, background: false) } })
         case .lyrics:
             return .init(id: id, kind: .warning, icon: "quote.bubble", title: "Lyrics aren’t loading right now",
                          message: "The lyrics service isn’t answering. Downloaded songs still show their saved lyrics.",
-                         actionTitle: "Check Again", action: { Task { await self.check(.lyrics) } })
+                         actionTitle: "Check Again", action: { Task { await self.check(.lyrics, background: false) } })
         case .youtube where failure == "notInstalled":
-            return .init(id: id, kind: .warning, icon: "wrench.and.screwdriver", title: "YouTube needs yt-dlp",
-                         message: "Install it in Terminal with: brew install yt-dlp ffmpeg",
-                         actionTitle: "Copy Command", action: {
-                             NSPasteboard.general.clearContents()
-                             NSPasteboard.general.setString("brew install yt-dlp ffmpeg", forType: .string)
-                             NoticeCenter.shared.info("Copied", "Paste it in Terminal and press Return.", icon: "doc.on.doc")
-                         })
+            return .init(id: id, kind: .warning, icon: "arrow.down.circle", title: "YouTube couldn’t be set up",
+                         message: "iMusic downloads what it needs for YouTube the first time you use it. Check your internet connection and try again.",
+                         actionTitle: "Try Again", action: { Task { await self.check(.youtube, background: false) } })
         case .youtube:
             return .init(id: id, kind: .warning, icon: "play.slash", title: "YouTube isn’t working right now",
-                         message: "YouTube often changes; updating yt-dlp usually fixes it. Zade, Deezer and downloads still work.",
-                         actionTitle: "Update yt-dlp", action: { Task { await self.updateYTDLP() } })
+                         message: "YouTube changes often. iMusic is checking for a fix by itself. Zade, Deezer and downloads still work.")
         }
     }
 
@@ -133,18 +197,26 @@ final class ServiceStatus: ObservableObject {
         recheck = Task {
             while !down.isEmpty {
                 try? await Task.sleep(for: .seconds(120))
-                for service in down { await check(service) }
+                for service in down { await check(service, background: true) }
             }
             recheck = nil
         }
     }
 
     /// A small request to see whether the service answers.
-    func check(_ service: Service) async {
+    /// `background`: a quiet check by iMusic, as opposed to the person pressing "Try Again".
+    func check(_ service: Service, background: Bool = true) async {
+        await Self.$isBackgroundCheck.withValue(background) { await run(service) }
+    }
+
+    /// Set during iMusic's own checks, so every report made inside them is marked as quiet.
+    @TaskLocal nonisolated static var isBackgroundCheck = false
+
+    private func run(_ service: Service) async {
         switch service {
         case .zade: _ = try? await ZadeService.search(query: "hello", limit: 1)
         case .deezer: _ = try? await DeezerService.search(query: "hello", limit: 1)
-        case .youtube: _ = try? await ServiceStatus.track(.youtube) { try await YouTubeService.runYTDLP(["--version"]) }
+        case .youtube: _ = try? await YouTubeService.checkVideo()
         case .lyrics:
             let url = URL(string: "https://lrclib.net/api/search?q=hello")!
             _ = try? await ServiceStatus.track(.lyrics) {
@@ -154,23 +226,6 @@ final class ServiceStatus: ObservableObject {
         }
     }
 
-    /// Runs "brew upgrade yt-dlp" and says how it went.
-    private func updateYTDLP() async {
-        guard let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first(where: FileManager.default.isExecutableFile(atPath:)) else {
-            NoticeCenter.shared.info("Homebrew not found", "Update yt-dlp in Terminal with: brew upgrade yt-dlp", icon: "exclamationmark.triangle")
-            return
-        }
-        NoticeCenter.shared.show(.init(id: "updating", kind: .warning, icon: "arrow.down.circle",
-                                       title: "Updating yt-dlp…", message: "This can take a minute."))
-        let result = await Task.detached { Result { try YouTubeService.runSync(URL(fileURLWithPath: brew), ["upgrade", "yt-dlp"]) } }.value
-        NoticeCenter.shared.dismiss("updating")
-        if case .failure = result {
-            NoticeCenter.shared.info("Couldn’t update yt-dlp", "Try in Terminal: brew upgrade yt-dlp", icon: "exclamationmark.triangle")
-        } else {
-            NoticeCenter.shared.info("yt-dlp is up to date", "Checking YouTube again…", icon: "checkmark.circle")
-            await check(.youtube)
-        }
-    }
 }
 
 /// The notices, stacked at the top of the main window.
@@ -207,12 +262,15 @@ private struct NoticeView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
+                if let progress = notice.progress {
+                    ProgressView(value: progress).tint(Color.musicAccent).padding(.top, 3)
+                }
             }
             Spacer(minLength: 8)
             if let title = notice.actionTitle, let action = notice.action {
                 Button(title, action: action).controlSize(.small)
             }
-            Button { NoticeCenter.shared.dismiss(notice.id) } label: {
+            Button { NoticeCenter.shared.close(notice.id) } label: {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
                     .frame(width: 20, height: 20).contentShape(Rectangle())
             }

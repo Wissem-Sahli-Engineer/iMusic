@@ -1,0 +1,25 @@
+HOW TO OPEN iMUSIC
+
+First, drag iMusic into the Applications folder.
+
+Your Mac may stop iMusic the first time, because Apple has not checked this app.
+Do one of these once:
+
+
+WAY 1: SETTINGS
+
+1. Open iMusic from Applications. When the warning appears, click Done, not Move to Trash.
+2. Open System Settings > Privacy & Security and scroll down to the message about iMusic.
+3. Click Open Anyway and confirm.
+
+
+WAY 2: TERMINAL
+
+1. Press Command-Space, type Terminal and press Return.
+2. Paste this line and press Return:
+
+xattr -dr com.apple.quarantine /Applications/iMusic.app
+
+3. Open iMusic from Applications.
+
+This line makes macOS skip its download check for iMusic only.

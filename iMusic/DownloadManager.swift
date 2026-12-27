@@ -174,11 +174,14 @@ final class DownloadManager: ObservableObject {
     /// Deezer title, artist, album, cover and lyrics, written into the MP3 as well.
     private func downloadFromYouTube(_ track: Track) async throws {
         guard let video = await DeezerService.youtubeVersion(of: track) else { throw DownloadError.onlyPreview }
+        _ = try await ToolInstaller.shared.ytDLP()
         let bitrate = AppSettings.shared.quality.rawValue
         let name = "\(track.displayArtist) - \(track.displayName)"
-        let file = try await Task.detached {
-            try self.downloadYouTube(videoID: video.id, title: name, bitrate: bitrate)
-        }.value
+        let file = try await YouTubeService.retryingAfterUpdate {
+            try await Task.detached {
+                try self.downloadYouTube(videoID: video.id, title: name, bitrate: bitrate)
+            }.value
+        }
         fileNames[track.id] = file.lastPathComponent
         let lyrics = await LyricsStore.shared.lyricsForDownload(track)
         await finishYouTubeDownload(track, lyrics: lyrics)
@@ -275,11 +278,16 @@ final class DownloadManager: ObservableObject {
         if let image = track.image, let url = URL(string: image) {
             cover = try? await URLSession.shared.data(from: url).0
         }
-        let plainLyrics = lyrics.map(LyricsStore.plainText(fromSaved:))
-        let (title, artist, album) = (track.displayName, track.displayArtist, track.displayAlbum)
-        await Task.detached {
-            try? Self.tagMP3(file, title: title, artist: artist, album: album, lyrics: plainLyrics, cover: cover)
-        }.value
+        if file.pathExtension.lowercased() == "mp3" {
+            // Older YouTube downloads were MP3s; they're tagged with ffmpeg when it's installed.
+            let plainLyrics = lyrics.map(LyricsStore.plainText(fromSaved:))
+            let (title, artist, album) = (track.displayName, track.displayArtist, track.displayAlbum)
+            await Task.detached {
+                try? Self.tagMP3(file, title: title, artist: artist, album: album, lyrics: plainLyrics, cover: cover)
+            }.value
+        } else {
+            await Self.tagFile(file, track: track, lyrics: lyrics, cover: cover)
+        }
     }
 
     /// Writes tags into an MP3 with ffmpeg. The audio is copied as is, not re-encoded.
@@ -339,23 +347,41 @@ final class DownloadManager: ObservableObject {
             ServiceStatus.report(.youtube, error: nil)
             return file
         } catch {
+            let error = YTDLPError.classify(error)
+            // A video that can't be used says nothing about YouTube itself.
+            if case YTDLPError.videoProblem = error { throw error }
             ServiceStatus.report(.youtube, error: error)
             throw error
         }
     }
 
+    /// Saves YouTube's own AAC audio as an M4A, as it comes: no converting, so no ffmpeg needed.
+    /// (YouTube's audio is about 128 kbps whatever the quality setting.) AVPlayer plays it,
+    /// and tagging rewrites it as a standard M4A.
     private nonisolated static func runYTDLPDownloadUnchecked(url: String, title: String, bitrate: Int) throws -> URL {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
         let safeTitle = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: "_")
-        _ = try YouTubeService.runSync(try YouTubeService.ytDLPPath(), [
-            "-x", "--audio-format", "mp3", "--audio-quality", "\(bitrate)K", "--no-playlist", "--no-warnings",
-            "-o", "\(folder.path)/\(safeTitle).%(ext)s",
-            url,
-        ])
-        let file = folder.appendingPathComponent("\(safeTitle).mp3")
-        guard FileManager.default.fileExists(atPath: file.path) else {
-            throw YTDLPError.failed("the MP3 file wasn't created (is ffmpeg installed?)")
+        // A free name, so another download of the same song (from Zade, say) isn't reused or replaced.
+        var name = safeTitle, number = 2
+        while files.fileExists(atPath: folder.appending(path: name + ".m4a").path)
+                || files.fileExists(atPath: folder.appending(path: name + ".mp4").path) {
+            name = "\(safeTitle) \(number)"
+            number += 1
         }
+        let output = try YouTubeService.runSync(try YouTubeService.ytDLPPath(), YouTubeService.withRuntime([
+            "-f", "bestaudio[ext=m4a]/bestaudio[ext=mp4]", "--no-playlist", "--no-warnings",
+            "--print", "after_move:filepath",
+            "-o", "\(folder.path)/\(name).%(ext)s",
+            url,
+        ]))
+        // yt-dlp prints where it saved the file.
+        let printed = output.split(whereSeparator: \.isNewline).last.map { String($0).trimmingCharacters(in: .whitespaces) }
+        let file = printed.map { URL(fileURLWithPath: $0) } ?? folder.appending(path: name + ".m4a")
+        guard files.fileExists(atPath: file.path) else {
+            throw YTDLPError.failed("the audio file wasn't saved")
+        }
+        try? files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
         return file
     }
 
@@ -382,8 +408,9 @@ final class DownloadManager: ObservableObject {
 
     /// Writes the title, artist, album and lyrics into an .m4a file, so Music,
     /// QuickTime and Finder show them. The audio is copied as is, not re-encoded.
-    private static func tagFile(_ file: URL, track: Track, lyrics: String?) async {
-        guard file.pathExtension == "m4a",
+    /// Also rewrites YouTube's streaming-style M4A as a standard one that every player reads.
+    fileprivate static func tagFile(_ file: URL, track: Track, lyrics: String?, cover: Data? = nil) async {
+        guard ["m4a", "mp4"].contains(file.pathExtension.lowercased()),
               let session = AVAssetExportSession(asset: AVURLAsset(url: file),
                                                  presetName: AVAssetExportPresetPassthrough) else { return }
         func item(_ identifier: AVMetadataIdentifier, _ value: String) -> AVMetadataItem {
@@ -396,6 +423,14 @@ final class DownloadManager: ObservableObject {
                      item(.iTunesMetadataArtist, track.displayArtist)]
         if !track.displayAlbum.isEmpty { items.append(item(.iTunesMetadataAlbum, track.displayAlbum)) }
         if let lyrics { items.append(item(.iTunesMetadataLyrics, LyricsStore.plainText(fromSaved: lyrics))) }
+        if let cover {
+            let art = AVMutableMetadataItem()
+            art.identifier = .iTunesMetadataCoverArt
+            art.value = cover as NSData
+            art.dataType = (cover.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? kCMMetadataBaseDataType_PNG
+                                                                         : kCMMetadataBaseDataType_JPEG) as String
+            items.append(art)
+        }
         session.metadata = items
 
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")

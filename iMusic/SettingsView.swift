@@ -258,7 +258,7 @@ private struct DownloadSettings: View {
             } header: {
                 Text("Download Quality")
             } footer: {
-                footnote("Applies to new downloads from Zade, Deezer and YouTube. Songs you already downloaded keep their quality. Jamendo songs always download at their one available quality. Streaming always uses the best quality.")
+                footnote("Applies to new downloads from Zade and Deezer. YouTube songs are saved in YouTube’s own quality, about 128 kbps. Songs you already downloaded keep their quality. Jamendo songs always download at their one available quality. Streaming always uses the best quality.")
             }
         }
         .formStyle(.grouped)
